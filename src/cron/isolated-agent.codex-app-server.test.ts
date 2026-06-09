@@ -23,31 +23,46 @@ import {
 } from "./isolated-agent.test-harness.js";
 import { runCronIsolatedAgentTurn } from "./isolated-agent/run.js";
 
-const loadModelCatalogMock = vi.hoisted(() => vi.fn<() => Promise<ModelCatalogEntry[]>>());
-const runCliAgentMock = vi.hoisted(() =>
-  vi.fn(async () => {
-    throw new Error("unexpected CLI agent path for Codex app-server cron proof");
-  }),
-);
+const cronRuntimeMocks = vi.hoisted(() => {
+  process.env.OPENCLAW_TEST_FAST = "1";
+  return {
+    ensureRuntimePluginsLoaded: vi.fn(),
+    loadModelCatalog: vi.fn<() => Promise<ModelCatalogEntry[]>>(),
+    preflightCronModelProvider: vi.fn(async () => ({ status: "available" })),
+    runCliAgent: vi.fn(async () => {
+      throw new Error("unexpected CLI agent path for Codex app-server cron proof");
+    }),
+  };
+});
+const loadModelCatalogMock = cronRuntimeMocks.loadModelCatalog;
+const runCliAgentMock = cronRuntimeMocks.runCliAgent;
 
 vi.mock("./isolated-agent/run-model-catalog.runtime.js", () => ({
-  loadModelCatalog: loadModelCatalogMock,
+  loadModelCatalog: cronRuntimeMocks.loadModelCatalog,
 }));
 
 vi.mock("./isolated-agent/run-model-selection.runtime.js", async () => ({
   ...(await vi.importActual<typeof import("./isolated-agent/run-model-selection.runtime.js")>(
     "./isolated-agent/run-model-selection.runtime.js",
   )),
-  loadModelCatalog: loadModelCatalogMock,
+  loadModelCatalog: cronRuntimeMocks.loadModelCatalog,
 }));
 
 vi.mock("../agents/harness/runtime-plugin.js", () => ({
   ensureSelectedAgentHarnessPlugin: vi.fn(),
 }));
 
+vi.mock("../plugins/runtime-plugins.runtime.js", () => ({
+  ensureRuntimePluginsLoaded: cronRuntimeMocks.ensureRuntimePluginsLoaded,
+}));
+
+vi.mock("./isolated-agent/model-preflight.runtime.js", () => ({
+  preflightCronModelProvider: cronRuntimeMocks.preflightCronModelProvider,
+}));
+
 vi.mock("./isolated-agent/run-execution-cli.runtime.js", () => ({
   getCliSessionId: vi.fn(),
-  runCliAgent: runCliAgentMock,
+  runCliAgent: cronRuntimeMocks.runCliAgent,
 }));
 
 const OPENAI_MODEL = "gpt-5.5";
@@ -231,6 +246,7 @@ describe("runCronIsolatedAgentTurn Codex harness routing", () => {
 
   beforeEach(() => {
     vi.useRealTimers();
+    vi.stubEnv("OPENCLAW_TEST_FAST", "1");
     vi.stubEnv("CODEX_API_KEY", "");
     vi.stubEnv("OPENAI_API_KEY", "test-openai-key");
     vi.stubEnv("OPENCLAW_AUTH_STORE_READONLY", "1");
