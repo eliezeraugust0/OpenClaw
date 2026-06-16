@@ -874,6 +874,10 @@ export function collectGatewayWatchFindings(params) {
   return { failures, warnings };
 }
 
+export function shouldReportDuplicateDistRuntimeRegression(failures) {
+  return failures.some((message) => message.startsWith("dist-runtime "));
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   ensureDir(options.outputDir);
@@ -996,7 +1000,7 @@ async function main() {
     for (const message of failures) {
       fail(message);
     }
-    if (!failures.every((message) => message.includes("dirty watched source tree"))) {
+    if (shouldReportDuplicateDistRuntimeRegression(failures)) {
       fail(
         "Possible duplicate dist-runtime graph regression: this can reintroduce split runtime personalities where plugins and core observe different global state, including Telegram missing /voice, /phone, or /pair.",
       );

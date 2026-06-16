@@ -13,6 +13,7 @@ import {
   resolveTimedWatchShell,
   runTimedWatch,
   readNonNegativeInteger,
+  shouldReportDuplicateDistRuntimeRegression,
   shouldRefreshBuildStampForRestoredArtifacts,
   stopTimedWatchChild,
   updateWatchBuildDetection,
@@ -174,6 +175,22 @@ describe("check-gateway-watch-regression", () => {
       "gateway:watch did not report ready before the idle CPU window",
     );
     expect(findings.warnings).toEqual([]);
+  });
+
+  it("reports duplicate dist-runtime regression only for dist-runtime growth failures", () => {
+    expect(
+      shouldReportDuplicateDistRuntimeRegression([
+        "gateway:watch did not report ready before the idle CPU window",
+      ]),
+    ).toBe(false);
+    expect(
+      shouldReportDuplicateDistRuntimeRegression(["dist-runtime file growth 201 exceeded max 200"]),
+    ).toBe(true);
+    expect(
+      shouldReportDuplicateDistRuntimeRegression([
+        "dist-runtime apparent byte growth 2097153 exceeded max 2097152",
+      ]),
+    ).toBe(true);
   });
 
   it("refreshes restored build stamps only for skip-build config mtime drift", () => {
