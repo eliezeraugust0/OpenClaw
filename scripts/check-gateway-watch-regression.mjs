@@ -454,9 +454,28 @@ async function allocateLoopbackPort() {
   });
 }
 
-function buildTimedWatchCommand(pidFilePath, timeFilePath, isolatedHomeDir, port) {
+export function resolveTimedWatchShell(deps = {}) {
+  const existsSync = deps.existsSync ?? fs.existsSync;
+  for (const shellPath of ["/bin/bash", "/usr/bin/bash", "/bin/sh"]) {
+    if (existsSync(shellPath)) {
+      return shellPath;
+    }
+  }
+  return "/bin/sh";
+}
+
+export function buildTimedWatchCommand(
+  pidFilePath,
+  timeFilePath,
+  isolatedHomeDir,
+  port,
+  deps = {},
+) {
   const isolatedStateDir = path.join(isolatedHomeDir, ".openclaw");
   const isolatedConfigPath = path.join(isolatedStateDir, "openclaw.json");
+  // CI env hooks can contain bash-only `declare` lines; running the watch shell
+  // under sh delays gateway readiness behind stderr noise before the idle window.
+  const shellPath = deps.shellPath ?? resolveTimedWatchShell();
   const shellSource = [
     'echo "$$" > "$OPENCLAW_WATCH_PID_FILE"',
     'mkdir -p "$OPENCLAW_STATE_DIR"',
@@ -476,14 +495,14 @@ function buildTimedWatchCommand(pidFilePath, timeFilePath, isolatedHomeDir, port
   if (process.platform === "darwin") {
     return {
       command: "/usr/bin/time",
-      args: ["-lp", "-o", timeFilePath, "/bin/sh", "-lc", shellSource],
+      args: ["-lp", "-o", timeFilePath, shellPath, "-lc", shellSource],
       env,
     };
   }
 
   if (!fs.existsSync("/usr/bin/time")) {
     return {
-      command: "/bin/sh",
+      command: shellPath,
       args: ["-lc", shellSource],
       env,
     };
@@ -496,7 +515,7 @@ function buildTimedWatchCommand(pidFilePath, timeFilePath, isolatedHomeDir, port
       "__TIMING__ user=%U sys=%S elapsed=%e",
       "-o",
       timeFilePath,
-      "/bin/sh",
+      shellPath,
       "-lc",
       shellSource,
     ],

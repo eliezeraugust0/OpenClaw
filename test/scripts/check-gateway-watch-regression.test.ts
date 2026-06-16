@@ -6,9 +6,11 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   appendBoundedWatchLog,
+  buildTimedWatchCommand,
   collectGatewayWatchFindings,
   hasGatewayReadyLog,
   parseArgs,
+  resolveTimedWatchShell,
   runTimedWatch,
   readNonNegativeInteger,
   shouldRefreshBuildStampForRestoredArtifacts,
@@ -118,6 +120,32 @@ describe("check-gateway-watch-regression", () => {
     );
     expect(coalesced.triggered).toBe(true);
     expect(coalesced.reason).toBe("config_newer");
+  });
+
+  it("uses bash for timed watch commands when available", () => {
+    expect(
+      resolveTimedWatchShell({
+        existsSync: (candidate: string) => candidate === "/usr/bin/bash",
+      }),
+    ).toBe("/usr/bin/bash");
+
+    const command = buildTimedWatchCommand(
+      "watch.pid",
+      "watch.time",
+      "/tmp/openclaw-watch",
+      19042,
+      {
+        shellPath: "/usr/bin/bash",
+      },
+    );
+    const shellIndex = command.args.indexOf("/usr/bin/bash");
+
+    if (shellIndex >= 0) {
+      expect(command.args[shellIndex + 1]).toBe("-lc");
+    } else {
+      expect(command.command).toBe("/usr/bin/bash");
+      expect(command.args[0]).toBe("-lc");
+    }
   });
 
   it("fails the regression gate when gateway watch never becomes ready", () => {
