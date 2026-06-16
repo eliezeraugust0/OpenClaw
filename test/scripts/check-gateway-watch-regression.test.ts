@@ -177,6 +177,37 @@ describe("check-gateway-watch-regression", () => {
     expect(findings.warnings).toEqual([]);
   });
 
+  it("reports early gateway watch exit before readiness distinctly", () => {
+    const findings = collectGatewayWatchFindings({
+      cpuMs: 0,
+      distRuntimeByteGrowth: 0,
+      distRuntimeFileGrowth: 0,
+      options: {
+        cpuFailMs: 8000,
+        cpuWarnMs: 1000,
+        distRuntimeByteGrowthMax: 2 * 1024 * 1024,
+        distRuntimeFileGrowthMax: 200,
+        windowMs: 10_000,
+      },
+      watchBuildReason: null,
+      watchResult: {
+        exit: { code: 1, signal: null },
+        exitedBeforeReady: true,
+        idleCpuMs: 0,
+        readyBeforeWindow: false,
+        spawnError: null,
+        timingFileMissing: false,
+      },
+      watchTriggeredBuild: false,
+    });
+
+    expect(findings.failures).toContain("gateway:watch exited before ready (code 1, signal null)");
+    expect(findings.failures).not.toContain(
+      "gateway:watch did not report ready before the idle CPU window",
+    );
+    expect(findings.warnings).toEqual([]);
+  });
+
   it("reports duplicate dist-runtime regression only for dist-runtime growth failures", () => {
     expect(
       shouldReportDuplicateDistRuntimeRegression([
@@ -314,6 +345,60 @@ describe("check-gateway-watch-regression", () => {
       expect(fs.existsSync(isolatedHomeDir)).toBe(false);
       expect(fs.existsSync(path.join(outputDir, "watch.home.txt"))).toBe(true);
       expect(spawn.mock.calls[0]?.[2]?.env?.OPENCLAW_RUNTIME_POSTBUILD_STATIC_ASSETS).toBe("0");
+      expect(waitForGatewayReady).not.toHaveBeenCalled();
+      expect(stopChild).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops waiting for readiness when the watch process exits early", async () => {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-gateway-watch-output-"));
+    const child = new EventEmitter() as EventEmitter & {
+      stderr: EventEmitter;
+      stdout: EventEmitter;
+    };
+    child.stderr = new EventEmitter();
+    child.stdout = new EventEmitter();
+    const sleep = vi.fn(() => new Promise<never>(() => {}));
+    const stopChild = vi.fn(async () => ({ code: null, signal: "SIGTERM" }));
+    const waitForGatewayReady = vi.fn(
+      () =>
+        new Promise<never>(() => {
+          // Child exit must win before readiness timeout.
+        }),
+    );
+    const spawn = vi.fn(() => {
+      process.nextTick(() => {
+        child.stderr.emit("data", "gateway startup failed\n");
+        child.emit("exit", 1, null);
+      });
+      return child;
+    });
+
+    try {
+      const result = await runTimedWatch(
+        {
+          readySettleMs: 0,
+          readyTimeoutMs: 30_000,
+          sigkillGraceMs: 1,
+          windowMs: 10_000,
+        },
+        outputDir,
+        {
+          allocateLoopbackPort: async () => 19042,
+          spawn,
+          sleep,
+          stopTimedWatchChild: stopChild,
+          waitForGatewayReady,
+        },
+      );
+
+      expect(result.exit).toEqual({ code: 1, signal: null });
+      expect(result.exitedBeforeReady).toBe(true);
+      expect(result.readyBeforeWindow).toBe(false);
+      expect(result.spawnError).toBeNull();
+      expect(fs.readFileSync(result.stderrPath, "utf8")).toContain("gateway startup failed");
       expect(waitForGatewayReady).not.toHaveBeenCalled();
       expect(stopChild).not.toHaveBeenCalled();
     } finally {
