@@ -3,8 +3,7 @@ import type { PluginHookExternalContentProvenance } from "../plugins/types.js";
 type ToolHookExternalContentSource = PluginHookExternalContentProvenance["sources"][number];
 
 const EXTERNAL_CONTENT_MARKER = "<<<EXTERNAL_UNTRUSTED_CONTENT";
-const EXTERNAL_CONTENT_BLOCK_PATTERN =
-  /<<<EXTERNAL_UNTRUSTED_CONTENT id="([^"\r\n]+)">>>\n([\s\S]*?)\n<<<END_EXTERNAL_UNTRUSTED_CONTENT id="\1">>>/g;
+const EXTERNAL_CONTENT_END_MARKER = "<<<END_EXTERNAL_UNTRUSTED_CONTENT";
 const EXTERNAL_CONTENT_SOURCE_ORDER: ToolHookExternalContentSource[] = [
   "email",
   "webhook",
@@ -41,40 +40,27 @@ function collectToolHookExternalContentSources(
     if (!value.includes(EXTERNAL_CONTENT_MARKER)) {
       return;
     }
-    let foundMarkerBlock = false;
-    for (const blockMatch of value.matchAll(EXTERNAL_CONTENT_BLOCK_PATTERN)) {
-      foundMarkerBlock = true;
-      const blockBody = blockMatch[2] ?? "";
-      const separatorIndex = blockBody.indexOf("\n---\n");
-      const metadataSection =
-        separatorIndex >= 0 ? blockBody.slice(0, separatorIndex) : blockBody;
-      let foundSource = false;
-      for (const sourceMatch of metadataSection.matchAll(/^Source:\s*([^\r\n]+)/gim)) {
-        const source = EXTERNAL_CONTENT_SOURCE_BY_LABEL.get(
-          sourceMatch[1]?.trim().toLowerCase() ?? "",
-        );
+    // Extract each individual marker block so per-block Source: labels are
+    // parsed independently. A string may contain multiple wrapped blocks
+    // and each block has its own metadata section between its start marker
+    // and its --- separator.
+    const blockPattern =
+      /<<<EXTERNAL_UNTRUSTED_CONTENT[^>]*>>>([\s\S]*?)<<<END_EXTERNAL_UNTRUSTED_CONTENT[^>]*>>>/g;
+    let blockMatch: RegExpExecArray | null;
+    let foundAny = false;
+    while ((blockMatch = blockPattern.exec(value)) !== null) {
+      const block = blockMatch[1];
+      const separatorIndex = block.indexOf("---");
+      const metadataSection = separatorIndex >= 0 ? block.slice(0, separatorIndex) : block;
+      for (const match of metadataSection.matchAll(/^Source:\s*([^\r\n]+)/gim)) {
+        const source = EXTERNAL_CONTENT_SOURCE_BY_LABEL.get(match[1]?.trim().toLowerCase() ?? "");
         if (source) {
-          foundSource = true;
           sources.add(source);
+          foundAny = true;
         }
-      }
-      if (!foundSource) {
-        sources.add("unknown");
       }
     }
-    if (!foundMarkerBlock) {
-      const trimmed = value.trim();
-      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-        const sourceCountBeforeJsonParse = sources.size;
-        try {
-          collectToolHookExternalContentSources(JSON.parse(trimmed), sources, seen, depth + 1);
-        } catch {
-          // Fall through to the conservative unknown marker signal below.
-        }
-        if (sources.size > sourceCountBeforeJsonParse) {
-          return;
-        }
-      }
+    if (!foundAny) {
       sources.add("unknown");
     }
     return;

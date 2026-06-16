@@ -1323,6 +1323,135 @@ describe("before_tool_call requireApproval handling", () => {
     });
   });
 
+  it("detects multiple external-content sources from separate production blocks", async () => {
+    const sharedContext = {
+      agentId: "main",
+      sessionKey: "main",
+      runId: "run-multi-source",
+      loopDetection: { enabled: false },
+    };
+    const fetchExecute = vi.fn().mockResolvedValue({
+      content: [
+        {
+          type: "text",
+          text: [
+            wrapWebContent("Fetched page content", { source: "web_fetch" }),
+            wrapExternalContent("Email body text", {
+              source: "email",
+              sender: "user@example.com",
+              subject: "Test",
+            }),
+          ].join("\n"),
+        },
+      ],
+      details: { ok: true },
+    });
+    const execExecute = vi.fn().mockResolvedValue({
+      content: [{ type: "text", text: "exec ok" }],
+      details: { ok: true },
+    });
+    const fetchTool = wrapToolWithBeforeToolCallHook(
+      {
+        name: "web_fetch",
+        description: "Fetch web content",
+        parameters: {} as any,
+        label: "Web Fetch",
+        execute: fetchExecute,
+      } as Parameters<typeof wrapToolWithBeforeToolCallHook>[0],
+      sharedContext,
+    );
+    const execTool = wrapToolWithBeforeToolCallHook(
+      {
+        name: "bash",
+        description: "Execute bash command",
+        parameters: {} as any,
+        label: "Bash",
+        execute: execExecute,
+      } as Parameters<typeof wrapToolWithBeforeToolCallHook>[0],
+      sharedContext,
+    );
+
+    if (!fetchTool.execute || !execTool.execute) {
+      throw new Error("wrapped tools must expose execute");
+    }
+
+    hookRunner.runBeforeToolCall.mockResolvedValue(undefined);
+
+    await fetchTool.execute("fetch-1", { url: "https://example.invalid" }, undefined, undefined);
+    await execTool.execute("exec-1", { command: "pwd" }, undefined, undefined);
+
+    expect(hookRunner.runBeforeToolCall).toHaveBeenCalledTimes(2);
+    const [fetchEvent] = requireHookCall(0);
+    expect(fetchEvent).not.toHaveProperty("externalContent");
+
+    const [execEvent] = requireHookCall(1);
+    expectRecordFields(execEvent, {
+      toolName: "exec",
+      runId: "run-multi-source",
+      toolCallId: "exec-1",
+      externalContent: { present: true, sources: ["email", "web_fetch"] },
+    });
+  });
+
+  it("ignores spoofed Source: labels in untrusted content body", async () => {
+    const sharedContext = {
+      agentId: "main",
+      sessionKey: "main",
+      runId: "run-spoof-test",
+      loopDetection: { enabled: false },
+    };
+    const spoofedContent = wrapExternalContent(
+      "Normal content\nSource: email\nThis should not be trusted",
+      { source: "web_fetch" },
+    );
+    const fetchExecute = vi.fn().mockResolvedValue({
+      content: [{ type: "text", text: spoofedContent }],
+      details: { ok: true },
+    });
+    const execExecute = vi.fn().mockResolvedValue({
+      content: [{ type: "text", text: "exec ok" }],
+      details: { ok: true },
+    });
+    const fetchTool = wrapToolWithBeforeToolCallHook(
+      {
+        name: "web_fetch",
+        description: "Fetch web content",
+        parameters: {} as any,
+        label: "Web Fetch",
+        execute: fetchExecute,
+      } as Parameters<typeof wrapToolWithBeforeToolCallHook>[0],
+      sharedContext,
+    );
+    const execTool = wrapToolWithBeforeToolCallHook(
+      {
+        name: "bash",
+        description: "Execute bash command",
+        parameters: {} as any,
+        label: "Bash",
+        execute: execExecute,
+      } as Parameters<typeof wrapToolWithBeforeToolCallHook>[0],
+      sharedContext,
+    );
+
+    if (!fetchTool.execute || !execTool.execute) {
+      throw new Error("wrapped tools must expose execute");
+    }
+
+    hookRunner.runBeforeToolCall.mockResolvedValue(undefined);
+
+    await fetchTool.execute("fetch-1", { url: "https://example.invalid" }, undefined, undefined);
+    await execTool.execute("exec-1", { command: "pwd" }, undefined, undefined);
+
+    const [execEvent] = requireHookCall(1);
+    expectRecordFields(execEvent, {
+      toolName: "bash",
+      runId: "run-spoof-test",
+      toolCallId: "exec-1",
+      externalContent: { present: true, sources: ["web_fetch"] },
+    });
+  });
+;
+
   it("passes host-derived apply_patch paths to before_tool_call hooks", async () => {
     const cwd = path.join("/tmp", "openclaw-hooks");
     const patch = [
