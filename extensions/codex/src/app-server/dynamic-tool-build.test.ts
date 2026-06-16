@@ -10,6 +10,7 @@ import {
 } from "openclaw/plugin-sdk/agent-harness-runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  addSandboxNativeDynamicToolsIfAllowed,
   addSandboxShellDynamicToolsIfAvailable,
   buildDynamicTools,
   filterCodexDynamicToolsForAllowlist,
@@ -29,6 +30,7 @@ import {
   shouldUseDirectCodexDynamicToolsForModel,
 } from "./dynamic-tool-profile.js";
 import { createCodexDynamicToolBridge } from "./dynamic-tools.js";
+import { createSandboxContext } from "./sandbox-exec-server.test-helpers.js";
 import { createCodexTestModel } from "./test-support.js";
 
 let tempDir: string;
@@ -99,6 +101,27 @@ function createRuntimeDynamicTool(name: string): RuntimeDynamicToolForTest {
   };
 }
 
+type DynamicToolSandboxContext = ReturnType<typeof createSandboxContext>;
+type DynamicToolSandboxContextOverrides = Omit<
+  Partial<DynamicToolSandboxContext>,
+  "docker" | "tools"
+> & {
+  docker?: Partial<DynamicToolSandboxContext["docker"]>;
+  tools?: Partial<DynamicToolSandboxContext["tools"]>;
+};
+
+function createDynamicToolSandboxContext(
+  overrides: DynamicToolSandboxContextOverrides = {},
+): DynamicToolSandboxContext {
+  const base = createSandboxContext({});
+  return {
+    ...base,
+    ...overrides,
+    docker: { ...base.docker, ...overrides.docker },
+    tools: { ...base.tools, ...overrides.tools },
+  };
+}
+
 async function buildDynamicToolsForTest(
   params: EmbeddedRunAttemptParams,
   workspaceDir: string,
@@ -113,7 +136,7 @@ async function buildDynamicToolsForTest(
     resolvedWorkspace: workspaceDir,
     effectiveWorkspace: workspaceDir,
     sandboxSessionKey,
-    sandbox: { enabled: false, backendId: "docker" } as never,
+    sandbox: createDynamicToolSandboxContext({ enabled: false, backendId: "docker" }),
     nativeToolSurfaceEnabled: true,
     runAbortController: new AbortController(),
     sessionAgentId: "main",
@@ -485,7 +508,7 @@ describe("Codex app-server dynamic tool build", () => {
     params.runtimePlan = createCodexRuntimePlanFixture();
     params.trigger = "memory";
     params.memoryFlushWritePath = "memory/2026-05-22.md";
-    const sandbox = { enabled: true, backendId: "docker" } as never;
+    const sandbox = createDynamicToolSandboxContext({ enabled: true, backendId: "docker" });
     let persistentWebSearchAllowed = false;
     let webSearchAllowed = true;
 
@@ -554,7 +577,7 @@ describe("Codex app-server dynamic tool build", () => {
     params.runtimePlan = createCodexRuntimePlanFixture();
 
     const tools = await buildDynamicToolsForTest(params, workspaceDir, {
-      sandbox: { enabled: true, backendId: "ssh" } as never,
+      sandbox: createDynamicToolSandboxContext({ enabled: true, backendId: "ssh" }),
       nativeToolSurfaceEnabled: false,
     });
 
@@ -578,7 +601,7 @@ describe("Codex app-server dynamic tool build", () => {
     const params = createParams(sessionFile, workspaceDir);
     params.disableTools = false;
     params.runtimePlan = createCodexRuntimePlanFixture();
-    const sandbox = { enabled: true, backendId: "docker" } as never;
+    const sandbox = createDynamicToolSandboxContext({ enabled: true, backendId: "docker" });
     const nativeToolSurfaceEnabled = shouldEnableCodexAppServerNativeToolSurface(params, sandbox);
 
     const dockerTools = await buildDynamicToolsForTest(params, workspaceDir, {
@@ -724,11 +747,11 @@ describe("Codex app-server dynamic tool build", () => {
     params.runtimePlan = createCodexRuntimePlanFixture();
 
     const tools = await buildDynamicToolsForTest(params, workspaceDir, {
-      sandbox: {
+      sandbox: createDynamicToolSandboxContext({
         enabled: true,
         backendId: "docker",
         docker: { binds: ["/tmp/openclaw-data:/data:rw"] },
-      } as never,
+      }),
       nativeToolSurfaceEnabled: false,
     });
 
@@ -751,7 +774,7 @@ describe("Codex app-server dynamic tool build", () => {
     params.runtimePlan = createCodexRuntimePlanFixture();
 
     const disabledSandboxTools = await buildDynamicToolsForTest(params, workspaceDir, {
-      sandbox: { enabled: false, backendId: "ssh" } as never,
+      sandbox: createDynamicToolSandboxContext({ enabled: false, backendId: "ssh" }),
     });
 
     expect(disabledSandboxTools.map((tool) => tool.name)).toEqual(["message"]);
@@ -769,7 +792,8 @@ describe("Codex app-server dynamic tool build", () => {
     params.runtimePlan = createCodexRuntimePlanFixture();
 
     const tools = await buildDynamicToolsForTest(params, workspaceDir, {
-      sandbox: { enabled: true, backendId: "ssh" } as never,
+      sandbox: createDynamicToolSandboxContext({ enabled: true, backendId: "ssh" }),
+      nativeToolSurfaceEnabled: false,
     });
 
     expect(tools.map((tool) => tool.name)).toEqual(["message"]);
@@ -789,7 +813,7 @@ describe("Codex app-server dynamic tool build", () => {
 
     for (const excludedToolName of ["sandbox_exec", "process"]) {
       const tools = await buildDynamicToolsForTest(params, workspaceDir, {
-        sandbox: { enabled: true, backendId: "ssh" } as never,
+        sandbox: createDynamicToolSandboxContext({ enabled: true, backendId: "ssh" }),
         pluginConfig: { codexDynamicToolsExclude: [excludedToolName] },
       });
 
@@ -812,7 +836,7 @@ describe("Codex app-server dynamic tool build", () => {
     const workspaceDir = path.join(tempDir, "workspace");
     const tools = addSandboxShellDynamicToolsIfAvailable([], [execTool, processTool], {
       params: createParams(path.join(tempDir, "session.jsonl"), workspaceDir),
-      sandbox: { enabled: true, backendId: "ssh" },
+      sandbox: createDynamicToolSandboxContext({ enabled: true, backendId: "ssh" }),
       nativeToolSurfaceEnabled: false,
       sessionAgentId: "main",
       pluginConfig: {},
@@ -1292,6 +1316,59 @@ describe("Codex app-server dynamic tool build", () => {
         sandboxExecServerEnabled: true,
       }),
     ).toBe(false);
+  });
+
+  it("re-adds sandbox-backed native dynamic tools when sandbox policy allows the full surface", () => {
+    const workspaceDir = path.join(tempDir, "workspace");
+    const params = createParams(path.join(tempDir, "session.jsonl"), workspaceDir);
+    const allTools = ["exec", "process", "read", "write", "edit", "apply_patch", "message"].map(
+      createRuntimeDynamicTool,
+    );
+    const sandbox = createDynamicToolSandboxContext({
+      enabled: true,
+      backendId: "docker",
+      tools: {
+        allow: ["exec", "process", "read", "write", "edit", "apply_patch"],
+        deny: [],
+      },
+    });
+    const filteredTools = filterCodexDynamicTools(allTools, {});
+    const input = {
+      params,
+      resolvedWorkspace: workspaceDir,
+      effectiveWorkspace: workspaceDir,
+      sandboxSessionKey: params.sessionKey ?? params.sessionId,
+      sandbox,
+      nativeToolSurfaceEnabled: true,
+      runAbortController: new AbortController(),
+      sessionAgentId: "main",
+      pluginConfig: {},
+      onYieldDetected: () => undefined,
+    } as Parameters<typeof addSandboxNativeDynamicToolsIfAllowed>[2];
+
+    expect(filteredTools.map((tool) => tool.name)).toEqual(["message"]);
+    expect(
+      addSandboxNativeDynamicToolsIfAllowed(filteredTools, allTools, input).map(
+        (tool) => tool.name,
+      ),
+    ).toEqual(["message", "exec", "process", "read", "write", "edit", "apply_patch"]);
+
+    expect(
+      addSandboxNativeDynamicToolsIfAllowed(filteredTools, allTools, {
+        ...input,
+        sandbox: createDynamicToolSandboxContext({
+          ...input.sandbox,
+          tools: { allow: ["exec"], deny: [] },
+        }),
+      }).map((tool) => tool.name),
+    ).toEqual(["message"]);
+
+    expect(
+      addSandboxNativeDynamicToolsIfAllowed(filteredTools, allTools, {
+        ...input,
+        pluginConfig: { codexDynamicToolsExclude: ["apply_patch"] },
+      }).map((tool) => tool.name),
+    ).toEqual(["message", "exec", "process", "read", "write", "edit"]);
   });
 
   it("forces the message dynamic tool for message-tool-only source replies", () => {
