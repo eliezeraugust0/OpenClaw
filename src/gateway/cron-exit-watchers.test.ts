@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import type { CronJob } from "../cron/types.js";
 import { createCronExitWatchers, resolveExitWatchShell } from "./cron-exit-watchers.js";
 
-type Deferred = { resolve: (exit: { exitCode: number | null; reason: string }) => void };
+type Deferred = {
+  resolve: (exit: { exitCode: number | null; reason: string }) => void;
+  reject: (err: unknown) => void;
+};
 
 /**
  * Minimal fake ProcessSupervisor: each spawn returns a run whose wait() is
@@ -25,13 +28,18 @@ function makeFakeSupervisor(opts: { deferSpawn?: boolean } = {}) {
       counter += 1;
       const runId = `run-${counter}`;
       let resolveWait!: (exit: { exitCode: number | null; reason: string }) => void;
-      const waitPromise = new Promise<{ exitCode: number | null; reason: string }>((res) => {
+      let rejectWait!: (err: unknown) => void;
+      const waitPromise = new Promise<{ exitCode: number | null; reason: string }>((res, rej) => {
         resolveWait = res;
+        rejectWait = rej;
       });
+      // Pre-attach a no-op catch so a test-driven rejection never escapes as an
+      // unhandled rejection if the run loses ownership before it awaits wait().
+      waitPromise.catch(() => {});
       const entry = {
         scopeKey: input.scopeKey,
         runId,
-        deferred: { resolve: resolveWait },
+        deferred: { resolve: resolveWait, reject: rejectWait },
         cancelled: false,
       };
       runs.push(entry);
@@ -169,6 +177,37 @@ describe("createCronExitWatchers", () => {
     runs[0].deferred.resolve({ exitCode: 0, reason: "exit" });
     await flush();
     expect(fireOnExit).not.toHaveBeenCalled();
+  });
+
+  it("releases the slot without firing when run.wait() rejects (fail closed on unknown outcome)", async () => {
+    const { supervisor, runs } = makeFakeSupervisor();
+    const persistCompletion = vi.fn(async () => {});
+    const fireOnExit = vi.fn(async () => {});
+    const w = createCronExitWatchers({
+      getProcessSupervisor: () => supervisor as never,
+      persistCompletion,
+      fireOnExit,
+      logger: noopLogger,
+    });
+
+    w.reconcile([onExitJob("job-a")]);
+    await flush();
+    expect(supervisor.spawn).toHaveBeenCalledTimes(1);
+    expect(w.activeJobIds()).toEqual(["job-a"]);
+
+    // wait() rejects (e.g. supervisor error) instead of resolving with an exit.
+    runs[0].deferred.reject(new Error("supervisor wait blew up"));
+    await flush();
+
+    // Fail closed: no fire, no persisted terminal state on an unknown outcome.
+    expect(fireOnExit).not.toHaveBeenCalled();
+    expect(persistCompletion).not.toHaveBeenCalled();
+    // Slot released so a subsequent reconcile can re-arm the job.
+    expect(w.activeJobIds()).toEqual([]);
+    w.reconcile([onExitJob("job-a")]);
+    await flush();
+    expect(supervisor.spawn).toHaveBeenCalledTimes(2);
+    expect(w.activeJobIds()).toEqual(["job-a"]);
   });
 
   it("replaces the watcher when the watched command changes", async () => {

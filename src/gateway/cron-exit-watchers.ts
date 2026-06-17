@@ -164,7 +164,22 @@ export function createCronExitWatchers(params: {
       }
       slot.run = run;
       params.logger.info({ jobId: job.id, runId: run.runId, command }, "cron-exit: watcher armed");
-      const exit = await run.wait();
+      let exit: Awaited<ReturnType<ManagedRun["wait"]>>;
+      try {
+        exit = await run.wait();
+      } catch (err) {
+        // run.wait() rejected (e.g. supervisor error) rather than resolving with
+        // an exit. Release the slot so a future reconcile can re-arm, and avoid
+        // an unhandled rejection. FAIL CLOSED: do not fire on an unknown outcome.
+        if (owns()) {
+          active.delete(job.id);
+        }
+        params.logger.warn(
+          { err: String(err), jobId: job.id },
+          "cron-exit: run.wait() rejected; released watcher slot without firing",
+        );
+        return;
+      }
       if (!owns()) {
         return;
       }
