@@ -43,7 +43,10 @@ import {
 } from "../config/sessions.js";
 import { hasSessionAutoModelFallbackProvenance } from "../config/sessions/model-override-provenance.js";
 import type { OpenClawConfig } from "../config/types.openclaw.js";
-import { readRecentSessionUsageFromTranscript } from "../gateway/session-transcript-readers.js";
+import {
+  readLatestSessionUsageFromTranscript,
+  readRecentSessionUsageFromTranscript,
+} from "../gateway/session-transcript-readers.js";
 import { formatTimeAgo } from "../infra/format-time/format-relative.ts";
 import { resolveCommitHash } from "../infra/git-commit.js";
 import {
@@ -296,6 +299,7 @@ const readUsageFromSessionLog = (
       promptTokens: number;
       total: number;
       totalTokensFresh: boolean;
+      costUsd?: number;
       model?: string;
     }
   | undefined => {
@@ -320,18 +324,17 @@ const readUsageFromSessionLog = (
   }
 
   try {
-    const snapshot = readRecentSessionUsageFromTranscript(
-      {
-        agentId: agentId ?? (sessionKey ? resolveAgentIdFromSessionKey(sessionKey) : undefined),
-        sessionFile: sessionEntry?.sessionFile,
-        sessionId,
-        storePath,
-      },
-      256 * 1024,
-    );
+    const transcriptScope = {
+      agentId: agentId ?? (sessionKey ? resolveAgentIdFromSessionKey(sessionKey) : undefined),
+      sessionFile: sessionEntry?.sessionFile,
+      sessionId,
+      storePath,
+    };
+    const snapshot = readRecentSessionUsageFromTranscript(transcriptScope, 256 * 1024);
     if (!snapshot) {
       return undefined;
     }
+    const fullSnapshot = readLatestSessionUsageFromTranscript(transcriptScope);
 
     const input = snapshot.inputTokens ?? 0;
     const output = snapshot.outputTokens ?? 0;
@@ -347,6 +350,12 @@ const readUsageFromSessionLog = (
         ? `${snapshot.modelProvider}/${snapshot.model}`
         : snapshot.modelProvider
       : snapshot.model;
+    const costUsd =
+      typeof fullSnapshot?.costUsd === "number" && Number.isFinite(fullSnapshot.costUsd)
+        ? fullSnapshot.costUsd
+        : typeof snapshot.costUsd === "number" && Number.isFinite(snapshot.costUsd)
+          ? snapshot.costUsd
+          : undefined;
 
     return {
       input,
@@ -356,6 +365,7 @@ const readUsageFromSessionLog = (
       promptTokens,
       total,
       totalTokensFresh: snapshot.totalTokensFresh === true,
+      ...(costUsd !== undefined ? { costUsd } : {}),
       model,
     };
   } catch {
@@ -636,6 +646,7 @@ export function buildStatusMessage(args: StatusArgs): string {
   let outputTokens = entry?.outputTokens;
   let cacheRead = entry?.cacheRead;
   let cacheWrite = entry?.cacheWrite;
+  let transcriptCostUsd: number | undefined;
   const freshTotalTokens = resolveFreshSessionTotalTokens(entry);
   // Undefined freshness is legacy, not stale: keep persisted totals for /status,
   // but let a fresh transcript prompt snapshot replace them when available.
@@ -701,6 +712,9 @@ export function buildStatusMessage(args: StatusArgs): string {
       }
       if (typeof cacheWrite !== "number" || cacheWrite <= 0) {
         cacheWrite = logUsage.cacheWrite;
+      }
+      if (typeof logUsage.costUsd === "number" && Number.isFinite(logUsage.costUsd)) {
+        transcriptCostUsd = logUsage.costUsd;
       }
     }
   }
@@ -1028,7 +1042,12 @@ export function buildStatusMessage(args: StatusArgs): string {
         cost: costConfig,
       })
     : undefined;
-  const costLabel = hasUsage ? formatUsd(cost) : undefined;
+  const costLabel =
+    transcriptCostUsd !== undefined
+      ? formatUsd(transcriptCostUsd)
+      : hasUsage
+        ? formatUsd(cost)
+        : undefined;
 
   const selectedAuthLabel = selectedAuthLabelValue ? ` · 🔑 ${selectedAuthLabelValue}` : "";
   const modelNote = channelModelNote ? ` · ${channelModelNote}` : "";
