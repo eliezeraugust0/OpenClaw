@@ -1,11 +1,11 @@
 {
   "fallbackKeys": [],
-  "generatedAt": "2026-04-29T20:12:36.557Z",
+  "generatedAt": "2026-06-16T14:13:18.605Z",
   "locale": "zh-TW",
-  "model": "gpt-5.5",
-  "provider": "openai",
-  "sourceHash": "c7d0317c304e6a9d3505e9058a0a0aeb2a3a0eb1fc45d31d12b2602be4cbddcf",
-  "totalKeys": 986,
-  "translatedKeys": 986,
+  "model": "claude-opus-4-8",
+  "provider": "anthropic",
+  "sourceHash": "bfdd6339c3aba583ed162882d2b8b63ad910e66c5a66737c1b5dcfce89190597",
+  "totalKeys": 1378,
+  "translatedKeys": 1378,
   "workflow": 1
 }

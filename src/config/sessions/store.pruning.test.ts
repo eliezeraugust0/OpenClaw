@@ -1,9 +1,15 @@
+// Session store pruning tests cover pruning decisions and retention ordering.
 import crypto from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFixtureSuite } from "../../test-utils/fixture-suite.js";
 import {
+  collectSessionMaintenancePreserveKeys,
+  registerSessionMaintenancePreserveKeysProvider,
+} from "./store-maintenance-preserve.js";
+import {
   isProtectedSessionMaintenanceEntry,
   resolveMaintenanceConfigFromInput,
+  resolveQuotaSuspensionEntryMaintenance,
   resolveSessionEntryMaintenanceHighWater,
 } from "./store-maintenance.js";
 import { capEntryCount, getActiveSessionMaintenanceWarning, pruneStaleEntries } from "./store.js";
@@ -39,14 +45,14 @@ describe("pruneStaleEntries", () => {
     const now = Date.now();
     const store = makeStore([
       ["old", makeEntry(now - 31 * DAY_MS)],
-      ["fresh", makeEntry(now - 1 * DAY_MS)],
+      ["fresh", makeEntry(now - DAY_MS)],
     ]);
 
     const pruned = pruneStaleEntries(store, 30 * DAY_MS);
 
     expect(pruned).toBe(1);
     expect(store.old).toBeUndefined();
-    expect(store.fresh).toBeDefined();
+    expect(store).toHaveProperty("fresh");
   });
 
   it("preserves durable external conversation entries", () => {
@@ -64,11 +70,77 @@ describe("pruneStaleEntries", () => {
 
     expect(pruned).toBe(1);
     expect(store.old).toBeUndefined();
-    expect(store["agent:main:slack:channel:C123:thread:1710000000.000100"]).toBeDefined();
-    expect(store["agent:main:telegram:group:-100123:topic:77"]).toBeDefined();
-    expect(store["agent:main:slack:channel:C999"]).toBeDefined();
-    expect(store["agent:main:telegram:group:-100123"]).toBeDefined();
-    expect(store["agent:main:discord:channel:ops"]).toBeDefined();
+    expect(store).toHaveProperty("agent:main:slack:channel:C123:thread:1710000000.000100");
+    expect(store).toHaveProperty("agent:main:telegram:group:-100123:topic:77");
+    expect(store).toHaveProperty("agent:main:slack:channel:C999");
+    expect(store).toHaveProperty("agent:main:telegram:group:-100123");
+    expect(store).toHaveProperty("agent:main:discord:channel:ops");
+  });
+});
+
+describe("resolveQuotaSuspensionEntryMaintenance", () => {
+  it("returns an entry-scoped patch when a suspended session should resume", () => {
+    const now = Date.now();
+    const result = resolveQuotaSuspensionEntryMaintenance({
+      entry: {
+        ...makeEntry(now),
+        quotaSuspension: {
+          schemaVersion: 1,
+          suspendedAt: now - 30_000,
+          expectedResumeBy: now - 1,
+          state: "suspended",
+          reason: "quota_exhausted",
+          failedProvider: "anthropic",
+          failedModel: "claude-opus-4-6",
+          laneId: "main",
+        },
+      },
+      now,
+      ttlMs: 30_000,
+    });
+
+    expect(result).toEqual({
+      patch: {
+        quotaSuspension: {
+          schemaVersion: 1,
+          suspendedAt: now - 30_000,
+          expectedResumeBy: now - 1,
+          state: "resuming",
+          reason: "quota_exhausted",
+          failedProvider: "anthropic",
+          failedModel: "claude-opus-4-6",
+          laneId: "main",
+        },
+      },
+      resumed: { laneId: "main" },
+      cleared: false,
+    });
+  });
+
+  it("returns an entry-scoped cleanup patch after the resume window expires", () => {
+    const now = Date.now();
+    const result = resolveQuotaSuspensionEntryMaintenance({
+      entry: {
+        ...makeEntry(now),
+        quotaSuspension: {
+          schemaVersion: 1,
+          suspendedAt: now - 61_000,
+          expectedResumeBy: now - 31_000,
+          state: "active",
+          reason: "circuit_open",
+          failedProvider: "anthropic",
+          failedModel: "claude-opus-4-6",
+          laneId: "main",
+        },
+      },
+      now,
+      ttlMs: 30_000,
+    });
+
+    expect(result).toEqual({
+      patch: { quotaSuspension: undefined },
+      cleared: true,
+    });
   });
 });
 
@@ -79,7 +151,7 @@ describe("capEntryCount", () => {
       ["oldest", makeEntry(now - 4 * DAY_MS)],
       ["old", makeEntry(now - 3 * DAY_MS)],
       ["mid", makeEntry(now - 2 * DAY_MS)],
-      ["recent", makeEntry(now - 1 * DAY_MS)],
+      ["recent", makeEntry(now - DAY_MS)],
       ["newest", makeEntry(now)],
     ]);
 
@@ -87,9 +159,9 @@ describe("capEntryCount", () => {
 
     expect(evicted).toBe(2);
     expect(Object.keys(store)).toHaveLength(3);
-    expect(store.newest).toBeDefined();
-    expect(store.recent).toBeDefined();
-    expect(store.mid).toBeDefined();
+    expect(store).toHaveProperty("newest");
+    expect(store).toHaveProperty("recent");
+    expect(store).toHaveProperty("mid");
     expect(store.oldest).toBeUndefined();
     expect(store.old).toBeUndefined();
   });
@@ -101,7 +173,7 @@ describe("capEntryCount", () => {
       [threadKey, makeEntry(now - 5 * DAY_MS)],
       ["oldest", makeEntry(now - 4 * DAY_MS)],
       ["old", makeEntry(now - 3 * DAY_MS)],
-      ["recent", makeEntry(now - 1 * DAY_MS)],
+      ["recent", makeEntry(now - DAY_MS)],
       ["newest", makeEntry(now)],
     ]);
 
@@ -109,15 +181,100 @@ describe("capEntryCount", () => {
 
     expect(evicted).toBe(2);
     expect(Object.keys(store)).toHaveLength(3);
-    expect(store[threadKey]).toBeDefined();
-    expect(store.newest).toBeDefined();
-    expect(store.recent).toBeDefined();
+    expect(store).toHaveProperty(threadKey);
+    expect(store).toHaveProperty("newest");
+    expect(store).toHaveProperty("recent");
     expect(store.oldest).toBeUndefined();
     expect(store.old).toBeUndefined();
+  });
+
+  it("preserves runtime-provided pending subagent sessions when capping", () => {
+    const now = Date.now();
+    const childKey = "agent:main:subagent:child";
+    const store = makeStore([
+      [childKey, { ...makeEntry(now - 10 * DAY_MS), spawnedBy: "agent:main:slack:direct:U1" }],
+      ["recent-1", makeEntry(now)],
+      ["recent-2", makeEntry(now - 1)],
+      ["old", makeEntry(now - 2)],
+    ]);
+    const unregister = registerSessionMaintenancePreserveKeysProvider(() => [childKey]);
+
+    try {
+      const evicted = capEntryCount(store, 2, {
+        preserveKeys: collectSessionMaintenancePreserveKeys(),
+      });
+
+      expect(evicted).toBe(2);
+      expect(Object.keys(store)).toHaveLength(2);
+      expect(store).toHaveProperty(childKey);
+      expect(store).toHaveProperty("recent-1");
+      expect(store["recent-2"]).toBeUndefined();
+      expect(store.old).toBeUndefined();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("normalizes runtime-provided preserve keys to match lowercased store keys", () => {
+    const now = Date.now();
+    const childKey = "agent:main:subagent:child";
+    const store = makeStore([
+      [childKey, { ...makeEntry(now - 10 * DAY_MS), spawnedBy: "agent:main:slack:direct:U1" }],
+      ["recent-1", makeEntry(now)],
+      ["old", makeEntry(now - 1)],
+    ]);
+    // Provider returns the key in mixed case + with surrounding whitespace;
+    // normalization must match the lowercased store key during maintenance.
+    const unregister = registerSessionMaintenancePreserveKeysProvider(() => [
+      "  Agent:Main:Subagent:CHILD  ",
+    ]);
+
+    try {
+      const evicted = capEntryCount(store, 2, {
+        preserveKeys: collectSessionMaintenancePreserveKeys(),
+      });
+
+      expect(evicted).toBe(1);
+      expect(Object.keys(store)).toHaveLength(2);
+      expect(store).toHaveProperty(childKey);
+      expect(store).toHaveProperty("recent-1");
+      expect(store.old).toBeUndefined();
+    } finally {
+      unregister();
+    }
+  });
+
+  it("can temporarily exceed the cap when every candidate is runtime-protected", () => {
+    const now = Date.now();
+    const store = makeStore([
+      ["agent:main:subagent:child-a", makeEntry(now - 2)],
+      ["agent:main:subagent:child-b", makeEntry(now - 1)],
+    ]);
+    const unregister = registerSessionMaintenancePreserveKeysProvider(() => Object.keys(store));
+
+    try {
+      const evicted = capEntryCount(store, 1, {
+        preserveKeys: collectSessionMaintenancePreserveKeys(),
+      });
+
+      expect(evicted).toBe(0);
+      expect(Object.keys(store)).toHaveLength(2);
+    } finally {
+      unregister();
+    }
   });
 });
 
 describe("isProtectedSessionMaintenanceEntry", () => {
+  it("treats generated ACP bridge sessions as disposable", () => {
+    expect(
+      isProtectedSessionMaintenanceEntry("agent:main:acp-bridge:session-1", {
+        ...makeEntry(Date.now()),
+        chatType: "group",
+      }),
+    ).toBe(false);
+  });
+
   it("does not protect synthetic sessions just because they carry group metadata", () => {
     expect(
       isProtectedSessionMaintenanceEntry("agent:main:subagent:worker", {
