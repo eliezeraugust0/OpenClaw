@@ -21,6 +21,7 @@ import { relinkOpenClawPeerDependenciesInManagedNpmRoot } from "./plugin-peer-li
 import {
   MEMORY_PLUGIN_SLOT_KEYS,
   defaultSlotIdForKey,
+  resetAgentMemoryPluginSlotReferences,
   resetPluginSlotReferences,
 } from "./slots.js";
 
@@ -467,27 +468,9 @@ export function removePluginFromConfig(
     slots = undefined;
   }
 
-  // Reset agent-scoped memory role slots too. Agent slots intentionally omit
-  // contextEngine, which remains global-only.
-  const agentList = Array.isArray(cfg.agents?.list) ? cfg.agents.list : undefined;
-  let nextAgentList: typeof agentList | undefined;
-  if (agentList) {
-    for (const [agentIndex, agent] of agentList.entries()) {
-      const agentSlots = agent?.plugins?.slots;
-      const reset = resetPluginSlotReferences(agentSlots, pluginId, MEMORY_PLUGIN_SLOT_KEYS);
-      if (!reset.changed) {
-        continue;
-      }
-      nextAgentList ??= [...agentList];
-      nextAgentList[agentIndex] = {
-        ...agent,
-        plugins: {
-          ...agent.plugins,
-          slots: reset.slots,
-        },
-      };
-      actions.memorySlot = true;
-    }
+  const agentSlotReset = resetAgentMemoryPluginSlotReferences(cfg.agents, pluginId);
+  if (agentSlotReset.changed) {
+    actions.memorySlot = true;
   }
 
   const newPlugins = {
@@ -542,12 +525,7 @@ export function removePluginFromConfig(
   const config: OpenClawConfig = {
     ...cfg,
     plugins: Object.keys(cleanedPlugins).length > 0 ? cleanedPlugins : undefined,
-    agents: nextAgentList
-      ? {
-          ...cfg.agents,
-          list: nextAgentList,
-        }
-      : cfg.agents,
+    agents: agentSlotReset.agents,
     channels: channels as OpenClawConfig["channels"],
   };
 

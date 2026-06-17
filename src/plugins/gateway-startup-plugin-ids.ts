@@ -245,6 +245,26 @@ function hasConfiguredStartupChannel(params: {
   );
 }
 
+function hasExplicitEnabledStartupChannelPlugin(params: {
+  plugin: InstalledPluginIndexRecord;
+  manifestLookup: ManifestRegistryLookup;
+  config: OpenClawConfig;
+  activationSourcePlugins: NormalizedPluginsConfig;
+}): boolean {
+  if (params.activationSourcePlugins.entries[params.plugin.pluginId]?.enabled !== true) {
+    return false;
+  }
+  const channelIds = listManifestChannelIds(params.manifestLookup, params.plugin.pluginId);
+  if (channelIds.length === 0) {
+    return false;
+  }
+  const disabledChannelIds = new Set(listExplicitlyDisabledChannelIdsForConfig(params.config));
+  return channelIds.some((channelId) => {
+    const normalizedChannelId = normalizeOptionalLowercaseString(channelId);
+    return normalizedChannelId ? !disabledChannelIds.has(normalizedChannelId) : false;
+  });
+}
+
 type ManifestRegistryLookup = ReadonlyMap<string, PluginManifestRecord>;
 
 function createManifestRegistryLookup(
@@ -1861,6 +1881,33 @@ function canStartMemorySlotPlugin(params: {
   return true;
 }
 
+function canStartStartupDreamingPlugin(params: {
+  plugin: InstalledPluginIndexRecord;
+  pluginsConfig: NormalizedPluginsConfig;
+  activationSourcePlugins: NormalizedPluginsConfig;
+  startupDreamingPluginIds: ReadonlySet<string>;
+}): boolean {
+  if (!params.startupDreamingPluginIds.has(params.plugin.pluginId)) {
+    return false;
+  }
+  if (!params.pluginsConfig.enabled || !params.activationSourcePlugins.enabled) {
+    return false;
+  }
+  if (
+    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
+    params.activationSourcePlugins.deny.includes(params.plugin.pluginId)
+  ) {
+    return false;
+  }
+  if (
+    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
+    params.activationSourcePlugins.entries[params.plugin.pluginId]?.enabled === false
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function resolveChannelPluginIds(params: {
   config: OpenClawConfig;
   workspaceDir?: string;
@@ -2017,6 +2064,12 @@ export function resolveGatewayStartupPluginPlanFromRegistry(params: {
         plugin,
         manifestLookup,
         configuredChannelIds,
+      }) ||
+      hasExplicitEnabledStartupChannelPlugin({
+        plugin,
+        manifestLookup,
+        config: activationSourceConfig,
+        activationSourcePlugins,
       })
     ) {
       const canStartConfiguredChannel = canStartConfiguredChannelPlugin({
@@ -2182,7 +2235,14 @@ export function resolveGatewayStartupPluginPlanFromRegistry(params: {
     ) {
       continue;
     }
-    if (startupDreamingPluginIds.has(plugin.pluginId)) {
+    if (
+      canStartStartupDreamingPlugin({
+        plugin,
+        pluginsConfig,
+        activationSourcePlugins,
+        startupDreamingPluginIds,
+      })
+    ) {
       pluginIds.push(plugin.pluginId);
       continue;
     }

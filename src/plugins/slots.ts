@@ -128,7 +128,6 @@ function pluginOwnsProtectedRootSlot(params: {
 function pluginOwnsProtectedAgentSlot(params: {
   config: OpenClawConfig;
   pluginId: string;
-  ignoredSlotKey: PluginSlotKey;
 }): boolean {
   for (const agent of params.config.agents?.list ?? []) {
     const slots = agent.plugins?.slots;
@@ -161,7 +160,6 @@ function pluginOwnsProtectedSlot(params: {
     pluginOwnsProtectedAgentSlot({
       config: params.config,
       pluginId: params.pluginId,
-      ignoredSlotKey: params.ignoredSlotKey,
     })
   );
 }
@@ -187,6 +185,46 @@ export function resetPluginSlotReferences<
     resetKeys.push(slotKey);
   }
   return { slots: next ?? slots, changed: resetKeys.length > 0, resetKeys };
+}
+
+export function resetAgentMemoryPluginSlotReferences(
+  agents: OpenClawConfig["agents"],
+  pluginId: string,
+): { agents: OpenClawConfig["agents"]; changed: boolean } {
+  const agentList = Array.isArray(agents?.list) ? agents.list : undefined;
+  if (!agentList) {
+    return { agents, changed: false };
+  }
+
+  let nextAgentList: typeof agentList | undefined;
+  for (const [agentIndex, agent] of agentList.entries()) {
+    const reset = resetPluginSlotReferences(
+      agent?.plugins?.slots,
+      pluginId,
+      MEMORY_PLUGIN_SLOT_KEYS,
+    );
+    if (!reset.changed) {
+      continue;
+    }
+    nextAgentList ??= [...agentList];
+    nextAgentList[agentIndex] = {
+      ...agent,
+      plugins: {
+        ...agent.plugins,
+        slots: reset.slots,
+      },
+    };
+  }
+
+  return nextAgentList
+    ? {
+        agents: {
+          ...agents,
+          list: nextAgentList,
+        },
+        changed: true,
+      }
+    : { agents, changed: false };
 }
 
 export type SlotSelectionResult = {

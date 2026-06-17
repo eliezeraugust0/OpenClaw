@@ -3303,6 +3303,7 @@ describe("gateway agent handler", () => {
       expectRecordFields(observedRun.delivery, { status: "not_required" });
 
       const commandCallCount = mocks.agentCommand.mock.calls.length;
+      const createdAt = observedRun.createdAt;
       await invokeAgent(
         {
           message: "background plugin subagent task",
@@ -3319,6 +3320,7 @@ describe("gateway agent handler", () => {
       expect(mocks.agentCommand).toHaveBeenCalledTimes(commandCallCount);
       const retryTasks = listTaskRecords().filter((task) => task.runId === runId);
       expect(retryTasks).toHaveLength(1);
+      expect(getSubagentRunByChildSessionKey(childSessionKey)?.createdAt).toBe(createdAt);
     });
   });
 

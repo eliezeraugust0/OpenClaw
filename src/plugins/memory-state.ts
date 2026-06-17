@@ -202,7 +202,7 @@ export function registerMemoryCapability(
     },
   };
   memoryPluginState.capabilities = [
-    ...(memoryPluginState.capabilities ?? []).filter((entry) => entry.pluginId !== pluginId),
+    ...memoryPluginState.capabilities.filter((entry) => entry.pluginId !== pluginId),
     registration,
   ];
   memoryPluginState.capability = registration;
@@ -227,16 +227,15 @@ export function getMemoryCapabilityRegistration(params?: {
 }
 
 export function listMemoryCapabilityRegistrations(): MemoryPluginCapabilityRegistration[] {
-  return (memoryPluginState.capabilities ?? []).map((registration) => ({
+  return memoryPluginState.capabilities.map((registration) => ({
     pluginId: registration.pluginId,
     capability: { ...registration.capability },
   }));
 }
 
 function getMemoryCapabilityForPlugin(pluginId: string): MemoryPluginCapability | undefined {
-  return (memoryPluginState.capabilities ?? []).find(
-    (registration) => registration.pluginId === pluginId,
-  )?.capability;
+  return memoryPluginState.capabilities.find((registration) => registration.pluginId === pluginId)
+    ?.capability;
 }
 
 function getLegacyMemoryCapabilityRegistration(): MemoryPluginCapabilityRegistration | undefined {

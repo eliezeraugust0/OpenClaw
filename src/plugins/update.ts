@@ -67,7 +67,12 @@ import {
 } from "./official-external-plugin-catalog.js";
 import { resolvePackagePluginApiRange } from "./package-compat.js";
 import { linkOpenClawPeerDependencies } from "./plugin-peer-link.js";
-import { MEMORY_PLUGIN_SLOT_KEYS, PLUGIN_SLOT_KEYS, resetPluginSlotReferences } from "./slots.js";
+import {
+  MEMORY_PLUGIN_SLOT_KEYS,
+  PLUGIN_SLOT_KEYS,
+  resetAgentMemoryPluginSlotReferences,
+  resetPluginSlotReferences,
+} from "./slots.js";
 
 /** Logger surface used by plugin update flows. */
 export type PluginUpdateLogger = {
@@ -1178,48 +1183,13 @@ function resetDisabledPluginSlots(
   return resetPluginSlotReferences(slots, pluginId).slots;
 }
 
-function resetDisabledAgentPluginSlots(
-  agents: OpenClawConfig["agents"],
-  pluginId: string,
-): OpenClawConfig["agents"] {
-  const agentList = Array.isArray(agents?.list) ? agents.list : undefined;
-  if (!agentList) {
-    return agents;
-  }
-  let nextAgentList: typeof agentList | undefined;
-  for (const [agentIndex, agent] of agentList.entries()) {
-    const reset = resetPluginSlotReferences(
-      agent?.plugins?.slots,
-      pluginId,
-      MEMORY_PLUGIN_SLOT_KEYS,
-    );
-    if (!reset.changed) {
-      continue;
-    }
-    nextAgentList ??= [...agentList];
-    nextAgentList[agentIndex] = {
-      ...agent,
-      plugins: {
-        ...agent.plugins,
-        slots: reset.slots,
-      },
-    };
-  }
-  if (!nextAgentList) {
-    return agents;
-  }
-  return {
-    ...agents,
-    list: nextAgentList,
-  };
-}
-
 function disablePluginConfigEntry(config: OpenClawConfig, pluginId: string): OpenClawConfig {
   const pluginsConfig = config.plugins ?? {};
   const existingEntry = pluginsConfig.entries?.[pluginId];
+  const agentSlotReset = resetAgentMemoryPluginSlotReferences(config.agents, pluginId);
   return {
     ...config,
-    agents: resetDisabledAgentPluginSlots(config.agents, pluginId),
+    agents: agentSlotReset.agents,
     plugins: {
       ...pluginsConfig,
       allow: removeDisabledPluginIdFromList(pluginsConfig.allow, pluginId),
