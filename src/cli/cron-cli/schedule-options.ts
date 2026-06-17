@@ -37,6 +37,9 @@ export type CronEditScheduleRequest =
 /** Resolve explicit `--at`, `--every`, or `--cron` options for cron creation. */
 export function resolveCronCreateSchedule(options: ScheduleOptionInput): CronSchedule {
   const normalized = normalizeScheduleOptions(options);
+  if (normalized.onExitCwd && !normalized.onExitCommand) {
+    throw new Error("--on-exit-cwd requires --on-exit.");
+  }
   const chosen = countChosenSchedules(normalized);
   if (chosen !== 1) {
     throw new Error("Choose exactly one schedule: --at, --every, --cron, or --on-exit");
@@ -149,6 +152,9 @@ function looksLikeCronExpression(value: string): boolean {
 }
 
 function resolveDirectSchedule(options: NormalizedScheduleOptions): CronSchedule | undefined {
+  if (options.onExitCwd && !options.onExitCommand) {
+    throw new Error("--on-exit-cwd requires --on-exit.");
+  }
   if (options.tz && options.every) {
     throw new Error("--tz is only valid with --cron or offset-less --at");
   }
