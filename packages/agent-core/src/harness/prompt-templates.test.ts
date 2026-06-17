@@ -56,6 +56,13 @@ describe("prompt template argument substitution", () => {
     expect(substituteArgs("[$1][$2]", args)).toBe("[foobar baz][next]");
   });
 
+  it("groups single-quoted prefixes with suffix text", () => {
+    expect(parseCommandArgs("'foo'bar next")).toEqual(["foobar", "next"]);
+    expect(parseCommandArgs("--name='foo'bar next")).toEqual(["--name=foobar", "next"]);
+    const args = parseCommandArgs("--name='foo'bar next");
+    expect(substituteArgs("[$1][$2]", args)).toBe("[--name=foobar][next]");
+  });
+
   it("keeps a plural possessive literal next to a later quoted span", () => {
     expect(parseCommandArgs("fix users' 'quoted text'")).toEqual(["fix", "users'", "quoted text"]);
     const args = parseCommandArgs("fix users' 'quoted text'");
