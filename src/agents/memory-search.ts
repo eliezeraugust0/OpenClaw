@@ -191,11 +191,25 @@ function getConfiguredMemoryEmbeddingProvider(
   providerId: string,
   cfg: OpenClawConfig,
 ): ReturnType<typeof getMemoryEmbeddingProvider> {
+  const providerConfig = findNormalizedProviderValue(cfg.models?.providers, providerId);
+  // When provider has a custom base URL (e.g. local Ollama via OpenAI-compatible
+  // endpoint), skip the direct adapter so embeddings route to the configured
+  // endpoint instead of the public API.
+  const hasCustomBaseUrl = !!(
+    providerConfig?.baseUrl?.trim() ||
+    (providerConfig as Record<string, unknown> | undefined)?.baseURL as string | undefined
+  );
   const directAdapter = getMemoryEmbeddingProvider(providerId);
-  if (directAdapter) {
+  if (directAdapter && !hasCustomBaseUrl) {
     return directAdapter;
   }
-  const providerConfig = findNormalizedProviderValue(cfg.models?.providers, providerId);
+  // Provider with custom base URL → try openai-compatible embedding path
+  if (hasCustomBaseUrl) {
+    const openaiCompat = getMemoryEmbeddingProvider("openai-compatible");
+    if (openaiCompat) {
+      return openaiCompat;
+    }
+  }
   const ownerApi = providerConfig?.api?.trim();
   if (!ownerApi) {
     return undefined;
