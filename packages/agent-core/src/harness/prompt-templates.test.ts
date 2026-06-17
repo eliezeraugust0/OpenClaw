@@ -93,6 +93,26 @@ describe("prompt template argument substitution", () => {
     expect(substituteArgs("[$1][$2][$3]", args)).toBe("[don't][quoted text][next]");
   });
 
+  it("keeps contractions literal before a later attached single-quote span", () => {
+    expect(parseCommandArgs("don't foo'bar baz' next")).toEqual(["don't", "foobar baz", "next"]);
+    expect(parseCommandArgs("we're foo'bar baz' next")).toEqual(["we're", "foobar baz", "next"]);
+    const args = parseCommandArgs("don't foo'bar baz' next");
+    expect(substituteArgs("[$1][$2][$3]", args)).toBe("[don't][foobar baz][next]");
+  });
+
+  it("keeps multi-apostrophe prose words literal before a later attached span", () => {
+    expect(parseCommandArgs("O'Brien's foo'bar baz' next")).toEqual([
+      "O'Brien's",
+      "foobar baz",
+      "next",
+    ]);
+    expect(parseCommandArgs("rock'n'roll foo'bar baz' next")).toEqual([
+      "rock'n'roll",
+      "foobar baz",
+      "next",
+    ]);
+  });
+
   it("rejects unsafe positional placeholders", () => {
     expect(substituteArgs("$9007199254740992", ["first", "second"])).toBe("");
   });

@@ -19,10 +19,38 @@ function isStandaloneApostropheOpener(chars: string[], index: number): boolean {
   return prev === undefined || /\s/.test(prev);
 }
 
+const proseApostropheTails = new Set(["d", "ll", "m", "re", "s", "t", "ve"]);
+
+function isLikelyProseApostrophe(chars: string[], index: number): boolean {
+  if (!isWordCharacter(chars[index - 1]) || !isWordCharacter(chars[index + 1])) {
+    return false;
+  }
+  for (let j = index - 1; j >= 0 && !/\s/.test(chars[j]); j--) {
+    if (chars[j] === "'") {
+      return true;
+    }
+  }
+  for (let j = index + 1; j < chars.length && !/\s/.test(chars[j]); j++) {
+    if (chars[j] === "'") {
+      return true;
+    }
+  }
+  let tail = "";
+  for (let j = index + 1; isWordCharacter(chars[j]); j++) {
+    tail += chars[j];
+  }
+  const afterTail = chars[index + 1 + tail.length];
+  const reachesTokenEnd = afterTail === undefined || /\s/.test(afterTail);
+  return reachesTokenEnd && proseApostropheTails.has(tail.toLowerCase());
+}
+
 function opensQuotedSpan(chars: string[], index: number): boolean {
   const quote = chars[index];
   if (quote === "'") {
     if (!canOpenApostropheSpan(chars, index)) {
+      return false;
+    }
+    if (isLikelyProseApostrophe(chars, index)) {
       return false;
     }
     const prev = chars[index - 1];
@@ -52,11 +80,11 @@ function opensQuotedSpan(chars: string[], index: number): boolean {
  * quoted span only when quoted content follows immediately (a trailing apostrophe like `users'`
  * stays literal), and closes one only when it is not inside a word (so a contraction like `it's`
  * stays literal even inside a span). A span is honored only when a valid opener and closer pair up;
- * otherwise the apostrophes are literal. A word-attached apostrophe (`don't`, `foo'bar`) yields to a
- * later standalone span opener (a whitespace-delimited `'`), so a contraction cannot steal the quotes
- * of a self-delimited phrase that follows (`don't 'quoted text'` keeps the contraction literal and
- * groups the phrase). This keeps shell-style grouping (`foo'bar baz'`, `foo='bar baz'`) while
- * preserving contractions and possessives (`don't`, `users'`, `O'Brien's`).
+ * otherwise the apostrophes are literal. A word-attached prose apostrophe (`don't`, `O'Brien's`)
+ * yields to a later valid span opener, so a contraction cannot steal the quotes of a phrase that
+ * follows (`don't 'quoted text'` keeps the contraction literal and groups the phrase). This keeps
+ * shell-style grouping (`foo'bar baz'`, `foo='bar baz'`) while preserving contractions and
+ * possessives (`don't`, `users'`, `O'Brien's`).
  */
 export function parseCommandArgs(argsString: string): string[] {
   const args: string[] = [];
