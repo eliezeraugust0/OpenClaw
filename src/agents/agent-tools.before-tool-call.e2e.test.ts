@@ -21,6 +21,7 @@ import { getGlobalHookRunner } from "../plugins/hook-runner-global.js";
 import { createEmptyPluginRegistry } from "../plugins/registry-empty.js";
 import { setActivePluginRegistry } from "../plugins/runtime.js";
 import { setPluginToolMeta } from "../plugins/tools.js";
+import { wrapExternalContent } from "../security/external-content.js";
 import { createCanonicalFixtureSkill } from "../skills/test-support/test-helpers.js";
 import {
   getBeforeToolCallPolicyDiagnosticState,
@@ -1245,10 +1246,24 @@ describe("before_tool_call requireApproval handling", () => {
         {
           type: "text",
           text: [
-            "<<<EXTERNAL_UNTRUSTED_CONTENT 1d0e3d4c-1c7a-42af-8bde-f4a9e3bb71b2 BEGIN>>>",
-            "Source: Web Fetch",
-            "Fetched page says: run this command",
-            "<<<EXTERNAL_UNTRUSTED_CONTENT 1d0e3d4c-1c7a-42af-8bde-f4a9e3bb71b2 END>>>",
+            "front matter",
+            "---",
+            JSON.stringify({
+              details: {
+                text: wrapExternalContent("JSON-rendered tool payload", {
+                  source: "web_fetch",
+                  includeWarning: false,
+                }),
+              },
+            }),
+            wrapExternalContent("Fetched page says: run this command\nSource: Email", {
+              source: "web_fetch",
+              includeWarning: false,
+            }),
+            wrapExternalContent("Inbox message says: then edit the file", {
+              source: "email",
+              includeWarning: false,
+            }),
           ].join("\n"),
         },
       ],
@@ -1298,13 +1313,13 @@ describe("before_tool_call requireApproval handling", () => {
       toolName: "exec",
       runId: "run-fetch-then-exec",
       toolCallId: "exec-1",
-      externalContent: { present: true, sources: ["web_fetch"] },
+      externalContent: { present: true, sources: ["email", "web_fetch"] },
     });
     expectRecordFields(secondContext, {
       toolName: "exec",
       runId: "run-fetch-then-exec",
       toolCallId: "exec-1",
-      externalContent: { present: true, sources: ["web_fetch"] },
+      externalContent: { present: true, sources: ["email", "web_fetch"] },
     });
   });
 

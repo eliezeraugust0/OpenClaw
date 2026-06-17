@@ -3,6 +3,8 @@ import type { PluginHookExternalContentProvenance } from "../plugins/types.js";
 type ToolHookExternalContentSource = PluginHookExternalContentProvenance["sources"][number];
 
 const EXTERNAL_CONTENT_MARKER = "<<<EXTERNAL_UNTRUSTED_CONTENT";
+const EXTERNAL_CONTENT_BLOCK_PATTERN =
+  /<<<EXTERNAL_UNTRUSTED_CONTENT id="([^"\r\n]+)">>>\n([\s\S]*?)\n<<<END_EXTERNAL_UNTRUSTED_CONTENT id="\1">>>/g;
 const EXTERNAL_CONTENT_SOURCE_ORDER: ToolHookExternalContentSource[] = [
   "email",
   "webhook",
@@ -39,17 +41,41 @@ function collectToolHookExternalContentSources(
     if (!value.includes(EXTERNAL_CONTENT_MARKER)) {
       return;
     }
-    sources.add("unknown");
-    // Only read Source: labels from the metadata section (between start marker and --- separator)
-    const metadataSection = value.split("---")[0] ?? "";
-    for (const match of metadataSection.matchAll(/^Source:\s*([^\r\n]+)/gim)) {
-      const source = EXTERNAL_CONTENT_SOURCE_BY_LABEL.get(match[1]?.trim().toLowerCase() ?? "");
-      if (source) {
-        sources.add(source);
+    let foundMarkerBlock = false;
+    for (const blockMatch of value.matchAll(EXTERNAL_CONTENT_BLOCK_PATTERN)) {
+      foundMarkerBlock = true;
+      const blockBody = blockMatch[2] ?? "";
+      const separatorIndex = blockBody.indexOf("\n---\n");
+      const metadataSection =
+        separatorIndex >= 0 ? blockBody.slice(0, separatorIndex) : blockBody;
+      let foundSource = false;
+      for (const sourceMatch of metadataSection.matchAll(/^Source:\s*([^\r\n]+)/gim)) {
+        const source = EXTERNAL_CONTENT_SOURCE_BY_LABEL.get(
+          sourceMatch[1]?.trim().toLowerCase() ?? "",
+        );
+        if (source) {
+          foundSource = true;
+          sources.add(source);
+        }
+      }
+      if (!foundSource) {
+        sources.add("unknown");
       }
     }
-    if (sources.size > 1) {
-      sources.delete("unknown");
+    if (!foundMarkerBlock) {
+      const trimmed = value.trim();
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        const sourceCountBeforeJsonParse = sources.size;
+        try {
+          collectToolHookExternalContentSources(JSON.parse(trimmed), sources, seen, depth + 1);
+        } catch {
+          // Fall through to the conservative unknown marker signal below.
+        }
+        if (sources.size > sourceCountBeforeJsonParse) {
+          return;
+        }
+      }
+      sources.add("unknown");
     }
     return;
   }
