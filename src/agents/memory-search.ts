@@ -193,19 +193,20 @@ function getConfiguredMemoryEmbeddingProvider(
 ): ReturnType<typeof getMemoryEmbeddingProvider> {
   const directAdapter = getMemoryEmbeddingProvider(providerId);
   if (directAdapter) {
-    // When provider matches a built-in adapter (e.g. "openai") but has a custom
-    // base URL, skip the direct adapter so embeddings use the configured endpoint.
-    const providerConfig = findNormalizedProviderValue(cfg.models?.providers, providerId);
-    const hasCustomBaseUrl = Boolean(
-      providerConfig?.baseUrl?.trim() ||
-      (providerConfig as Record<string, unknown> | undefined)?.baseURL as string | undefined
-    );
-    if (!hasCustomBaseUrl) {
-      return directAdapter;
+    // When a provider matches a built-in adapter (e.g. "openai") but has a custom
+    // base URL, skip the direct adapter so memory embeddings use the configured
+    // endpoint instead of the default public API.
+    const providerConfig = cfg.models?.providers?.[providerId];
+    if (providerConfig) {
+      const hasCustomBaseUrl = Boolean(
+        providerConfig.baseUrl?.trim() ||
+        (providerConfig as Record<string, unknown>).baseURL as string | undefined,
+      );
+      if (hasCustomBaseUrl) {
+        return undefined;
+      }
     }
-    // Provider has custom base URL → use openai-compatible embedding path
-    const openaiCompat = getMemoryEmbeddingProvider("openai-compatible");
-    return openaiCompat ?? undefined;
+    return directAdapter;
   }
   const providerConfig = findNormalizedProviderValue(cfg.models?.providers, providerId);
   const ownerApi = providerConfig?.api?.trim();
