@@ -195,7 +195,7 @@ function getConfiguredMemoryEmbeddingProvider(
   // When provider has a custom base URL (e.g. local Ollama via OpenAI-compatible
   // endpoint), skip the direct adapter so embeddings route to the configured
   // endpoint instead of the public API.
-  const hasCustomBaseUrl = !!(
+  const hasCustomBaseUrl = Boolean(
     providerConfig?.baseUrl?.trim() ||
     (providerConfig as Record<string, unknown> | undefined)?.baseURL as string | undefined
   );
