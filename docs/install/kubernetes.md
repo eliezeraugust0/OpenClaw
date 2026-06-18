@@ -10,7 +10,7 @@ A minimal starting point for running OpenClaw on Kubernetes — not a production
 
 ## Kubernetes manifests
 
-The manifests in this guide are the maintained starting point for running OpenClaw on Kubernetes. The deploy script applies the checked-in manifest directory with `kubectl`, and `scripts/k8s/manifest.yaml` provides a single-file entry point for direct `kubectl apply` workflows.
+The manifests in this guide are the maintained starting point for running OpenClaw on Kubernetes. The deploy script applies `scripts/k8s/manifests/` with `kubectl`, and `scripts/k8s/manifest.yaml` is generated from that directory for direct single-file `kubectl apply` workflows.
 
 ## What you need
 
@@ -121,6 +121,8 @@ The deploy script creates the namespace and Secret before applying the checked-i
 
 ## Customization
 
+Edit the source manifests under `scripts/k8s/manifests/`. If you also use or review the single-file manifest, run `pnpm k8s:manifest:gen` after editing; `pnpm k8s:manifest:check` verifies that `scripts/k8s/manifest.yaml` is current.
+
 ### Agent instructions
 
 Edit the `AGENTS.md` in `scripts/k8s/manifests/configmap.yaml` and redeploy:
@@ -209,7 +211,7 @@ This deletes the namespace and all resources in it, including the PVC.
 scripts/k8s/
 ├── deploy.sh                   # Creates namespace + secret, deploys the checked-in manifests
 ├── create-kind.sh              # Local Kind cluster (auto-detects docker/podman)
-├── manifest.yaml               # Single-file PVC, ConfigMap, Deployment, and Service
+├── manifest.yaml               # Generated single-file PVC, ConfigMap, Deployment, and Service
 └── manifests/
     ├── kustomization.yaml      # Local manifest set used by deploy.sh
     ├── configmap.yaml          # Default openclaw.json + AGENTS.md
