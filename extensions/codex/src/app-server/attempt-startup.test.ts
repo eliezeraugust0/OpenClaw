@@ -264,6 +264,7 @@ describe("startCodexAttemptThread", () => {
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const initializeTimeouts: number[] = [];
     const attemptClientFactory: CodexAppServerClientFactory = async (...args) => {
+      now = 120;
       initializeTimeouts.push((args[4]?.initializeTimeoutDeadlineMs ?? 0) - Date.now());
       throw new Error("captured initialize budget");
     };
@@ -271,10 +272,6 @@ describe("startCodexAttemptThread", () => {
     const { run } = startThreadWithHarness(500, new AbortController().signal, {
       attemptClientFactory: () => attemptClientFactory,
       paths,
-      buildAttemptParams: () => {
-        now = 120;
-        return createAttemptParams(paths);
-      },
     });
     const runError = run.then(
       () => undefined,
