@@ -509,7 +509,7 @@ describe("discoverOpenAICompatibleSelfHostedProvider", () => {
         apiKey: overrides.apiKey,
         discoveryApiKey: overrides.discoveryApiKey,
         mode: "api_key" as const,
-        source: "config" as const,
+        source: "profile" as const,
       })),
     };
   }
