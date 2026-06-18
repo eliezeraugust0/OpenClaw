@@ -27,6 +27,7 @@ import {
   type ProcessSession,
 } from "./bash-process-registry.js";
 import { createExecTool, createProcessTool } from "./bash-tools.js";
+import { resolveWorkdir } from "./bash-tools.shared.js";
 import { resolveShellFromPath, sanitizeBinaryOutput } from "./shell-utils.js";
 
 vi.mock("../infra/channel-summary.js", () => ({
@@ -1101,4 +1102,36 @@ describe("exec backgrounded onUpdate suppression", () => {
     },
     isWin ? 10_000 : 5_000,
   );
+});
+
+describe("resolveWorkdir", () => {
+  // FIX #94434: tilde expansion - expanded ~/ no longer contains literal "~"
+  it("expands leading ~/ so warning shows expanded path not literal tilde", () => {
+    const warnings: string[] = [];
+    resolveWorkdir("~/nonexistent-94434-test", warnings);
+    expect(warnings.length).toBeGreaterThan(0);
+    // Warning must reference the expanded path, not the literal "~/"
+    expect(warnings[0]).not.toContain('"~/');
+    // Warning must contain the home directory
+    expect(warnings[0]).toContain("/home/");
+  });
+
+  // FIX #94434: bare ~ expands to homedir and succeeds when homedir exists
+  it("expands bare ~ to homedir successfully", () => {
+    const warnings: string[] = [];
+    const result = resolveWorkdir("~", warnings);
+    // ~ expands to homedir; homedir exists so no warning
+    expect(warnings).toHaveLength(0);
+    // Result is a non-empty string (the homedir path)
+    expect(result.length).toBeGreaterThan(0);
+    expect(result.startsWith("/home/") || result.startsWith("/root/")).toBe(true);
+  });
+
+  it("falls back with warning when absolute path does not exist", () => {
+    const warnings: string[] = [];
+    const result = resolveWorkdir("/nonexistent-94434-test-path", warnings);
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings[0]).toContain("Warning: workdir");
+    expect(result).toEqual(expect.any(String));
+  });
 });

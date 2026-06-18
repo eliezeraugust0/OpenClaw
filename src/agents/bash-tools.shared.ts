@@ -181,6 +181,12 @@ function normalizeContainerPath(input: string): string {
 
 /** Resolves a host workdir, falling back to a safe cwd/home path with a warning. */
 export function resolveWorkdir(workdir: string, warnings: string[]) {
+  // Expand leading ~/ (or bare ~) to the user's home directory.
+  if (workdir.startsWith("~/")) {
+    workdir = homedir() + workdir.slice(1);
+  } else if (workdir === "~") {
+    workdir = homedir();
+  }
   const current = safeCwd();
   const fallback = current ?? homedir();
   try {
