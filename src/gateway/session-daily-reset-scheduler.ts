@@ -279,7 +279,7 @@ export function startDailySessionResetScheduler(params: {
           log.info("daily session reset sweep complete", result);
         }
       })
-      .catch((err) => {
+      .catch((err: unknown) => {
         log.warn("daily session reset sweep failed", { error: String(err) });
       })
       .finally(() => {
