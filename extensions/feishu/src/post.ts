@@ -2,6 +2,7 @@
 import { normalizeLowercaseStringOrEmpty } from "openclaw/plugin-sdk/string-coerce-runtime";
 import { isRecord } from "./comment-shared.js";
 import { normalizeFeishuExternalKey } from "./external-keys.js";
+import { extractMarkdownImageKeys } from "./post-image-inline.js";
 
 const FALLBACK_POST_TEXT = "[Rich text message]";
 const MARKDOWN_SPECIAL_CHARS = /([\\`*_{}[\]()#+\-!|>~])/g;
@@ -16,6 +17,7 @@ type PostParseResult = {
 type PostPayload = {
   title: string;
   content: unknown[];
+  contentV2?: unknown[];
 };
 
 function toStringOrEmpty(value: unknown): string {
@@ -193,6 +195,9 @@ function toPostPayload(candidate: unknown): PostPayload | null {
   return {
     title: toStringOrEmpty(candidate.title),
     content: candidate.content,
+    // content_v2 is a sibling array carrying native markdown (tag:md). Non-array
+    // shapes are treated as absent so parsePostContent falls back to content.
+    contentV2: Array.isArray(candidate.content_v2) ? candidate.content_v2 : undefined,
   };
 }
 
@@ -249,13 +254,28 @@ export function parsePostContent(content: string): PostParseResult {
     const mentionedOpenIds: string[] = [];
     const paragraphs: string[] = [];
 
-    for (const paragraph of payload.content) {
+    // Prefer the parallel content_v2 (native markdown) when present; an empty or
+    // absent content_v2 falls back to content with byte-identical behavior.
+    const useV2 = Array.isArray(payload.contentV2) && payload.contentV2.length > 0;
+    const source = useV2 ? (payload.contentV2 as unknown[]) : payload.content;
+
+    for (const paragraph of source) {
       if (!Array.isArray(paragraph)) {
         continue;
       }
       let renderedParagraph = "";
       for (const element of paragraph) {
         renderedParagraph += renderElement(element, imageKeys, mediaKeys, mentionedOpenIds);
+        // content_v2 md elements: collect non-code-block image_key from the native
+        // markdown text (content-path tag:img is already collected by renderElement;
+        // md inline images need this separate scan).
+        if (useV2 && isRecord(element)) {
+          const tag = normalizeLowercaseStringOrEmpty(toStringOrEmpty(element.tag));
+          if (tag === "md" || tag === "lark_md") {
+            const mdText = toStringOrEmpty(element.text) || toStringOrEmpty(element.content);
+            imageKeys.push(...extractMarkdownImageKeys(mdText));
+          }
+        }
       }
       paragraphs.push(renderedParagraph);
     }
@@ -266,7 +286,10 @@ export function parsePostContent(content: string): PostParseResult {
 
     return {
       textContent: textContent || FALLBACK_POST_TEXT,
-      imageKeys,
+      // One image referenced twice (common in content_v2 markdown) is one download
+      // and one dedupe-key part; order-preserving dedup keeps content/content_v2 key
+      // sets identical so the message dedupe key stays stable.
+      imageKeys: [...new Set(imageKeys)],
       mediaKeys,
       mentionedOpenIds,
     };
