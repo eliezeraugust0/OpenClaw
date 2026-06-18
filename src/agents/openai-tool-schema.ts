@@ -318,6 +318,9 @@ export function resolveOpenAIStrictToolFlagForProjection(
   if (strict !== true) {
     return strict === false ? false : undefined;
   }
+  if (projection.diagnostics.length > 0) {
+    return false;
+  }
   return projection.tools.every((tool) => isStrictOpenAIJsonSchemaCompatible(tool.parameters));
 }
 
