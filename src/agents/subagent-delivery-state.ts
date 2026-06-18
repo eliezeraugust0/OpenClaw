@@ -245,8 +245,9 @@ function buildDeliveryState(
       lastDropReason: legacy.lastAnnounceDropReason,
     };
   }
+  const status = entry.completion?.required === true ? "pending" : "not_required";
   return {
-    status: "pending",
+    status,
     enqueuedAt: legacy.completionEnqueuedAt,
     deliveredAt: legacy.completionDeliveredAt,
     lastAttemptAt: legacy.lastAnnounceRetryAt,

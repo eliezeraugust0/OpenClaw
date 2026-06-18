@@ -87,6 +87,18 @@ describe("normalizeSubagentRunState", () => {
     expect(entry.lastAnnounceRetryAt).toBeUndefined();
   });
 
+  it("does not restore non-required live legacy rows as pending delivery", () => {
+    const entry = normalizeSubagentRunState(
+      baseRun({
+        completion: { required: false },
+        expectsCompletionMessage: true,
+      }),
+    );
+
+    expect(entry.completion?.required).toBe(false);
+    expect(entry.delivery?.status).toBe("not_required");
+  });
+
   it("migrates in-progress handoff leases to steering leases", () => {
     const entry = normalizeSubagentRunState(
       baseRun({
