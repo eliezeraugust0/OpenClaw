@@ -7,8 +7,12 @@ function canOpenApostropheSpan(chars: string[], index: number): boolean {
   return next !== undefined && next !== "'" && !/\s/.test(next);
 }
 
-function canCloseApostropheSpan(chars: string[], index: number): boolean {
-  return !isLikelyProseApostropheCloser(chars, index);
+function canCloseApostropheSpan(
+  chars: string[],
+  index: number,
+  hasSingleQuoteDelimiterInToken: boolean,
+): boolean {
+  return !isLikelyProseApostropheCloser(chars, index, hasSingleQuoteDelimiterInToken);
 }
 
 function isStandaloneApostropheOpener(chars: string[], index: number): boolean {
@@ -21,18 +25,26 @@ function isStandaloneApostropheOpener(chars: string[], index: number): boolean {
 
 const proseApostropheTails = new Set(["d", "ll", "m", "re", "s", "t", "ve"]);
 
-function isLikelyProseApostrophe(chars: string[], index: number): boolean {
+function isLikelyProseApostrophe(
+  chars: string[],
+  index: number,
+  hasSingleQuoteDelimiterInToken: boolean,
+): boolean {
   if (!isWordCharacter(chars[index - 1]) || !isWordCharacter(chars[index + 1])) {
     return false;
   }
-  for (let j = index - 1; j >= 0 && !/\s/.test(chars[j]); j--) {
-    if (chars[j] === "'") {
-      return true;
+  if (!hasSingleQuoteDelimiterInToken) {
+    for (let j = index - 1; j >= 0 && !/\s/.test(chars[j]); j--) {
+      if (chars[j] === "'") {
+        return true;
+      }
     }
   }
-  for (let j = index + 1; j < chars.length && !/\s/.test(chars[j]); j++) {
-    if (chars[j] === "'") {
-      return true;
+  if (!hasSingleQuoteDelimiterInToken) {
+    for (let j = index + 1; j < chars.length && !/\s/.test(chars[j]); j++) {
+      if (chars[j] === "'") {
+        return true;
+      }
     }
   }
   let tail = "";
@@ -44,7 +56,11 @@ function isLikelyProseApostrophe(chars: string[], index: number): boolean {
   return reachesTokenEnd && proseApostropheTails.has(tail.toLowerCase());
 }
 
-function isLikelyProseApostropheCloser(chars: string[], index: number): boolean {
+function isLikelyProseApostropheCloser(
+  chars: string[],
+  index: number,
+  hasSingleQuoteDelimiterInToken: boolean,
+): boolean {
   if (!isWordCharacter(chars[index - 1]) || !isWordCharacter(chars[index + 1])) {
     return false;
   }
@@ -57,21 +73,27 @@ function isLikelyProseApostropheCloser(chars: string[], index: number): boolean 
   if (reachesTokenEnd && proseApostropheTails.has(tail.toLowerCase())) {
     return true;
   }
-  for (let j = index + 1; j < chars.length && !/\s/.test(chars[j]); j++) {
-    if (chars[j] === "'") {
-      return true;
+  if (!hasSingleQuoteDelimiterInToken) {
+    for (let j = index + 1; j < chars.length && !/\s/.test(chars[j]); j++) {
+      if (chars[j] === "'") {
+        return true;
+      }
     }
   }
   return false;
 }
 
-function opensQuotedSpan(chars: string[], index: number): boolean {
+function opensQuotedSpan(
+  chars: string[],
+  index: number,
+  hasSingleQuoteDelimiterInToken: boolean,
+): boolean {
   const quote = chars[index];
   if (quote === "'") {
     if (!canOpenApostropheSpan(chars, index)) {
       return false;
     }
-    if (isLikelyProseApostrophe(chars, index)) {
+    if (isLikelyProseApostrophe(chars, index, hasSingleQuoteDelimiterInToken)) {
       return false;
     }
     const prev = chars[index - 1];
@@ -80,7 +102,7 @@ function opensQuotedSpan(chars: string[], index: number): boolean {
       if (attachedToWord && isStandaloneApostropheOpener(chars, j)) {
         return false;
       }
-      if (chars[j] === "'" && canCloseApostropheSpan(chars, j)) {
+      if (chars[j] === "'" && canCloseApostropheSpan(chars, j, true)) {
         return true;
       }
     }
@@ -112,22 +134,36 @@ export function parseCommandArgs(argsString: string): string[] {
   const chars = Array.from(argsString);
   let current = "";
   let inQuote: string | null = null;
+  let hasSingleQuoteDelimiterInToken = false;
 
   for (let i = 0; i < chars.length; i++) {
     const char = chars[i];
     if (inQuote) {
-      if (char === inQuote && (inQuote !== "'" || canCloseApostropheSpan(chars, i))) {
+      if (
+        char === inQuote &&
+        (inQuote !== "'" || canCloseApostropheSpan(chars, i, hasSingleQuoteDelimiterInToken))
+      ) {
         inQuote = null;
+        if (char === "'") {
+          hasSingleQuoteDelimiterInToken = true;
+        }
       } else {
         current += char;
       }
-    } else if ((char === '"' || char === "'") && opensQuotedSpan(chars, i)) {
+    } else if (
+      (char === '"' || char === "'") &&
+      opensQuotedSpan(chars, i, hasSingleQuoteDelimiterInToken)
+    ) {
       inQuote = char;
+      if (char === "'") {
+        hasSingleQuoteDelimiterInToken = true;
+      }
     } else if (/\s/.test(char)) {
       if (current) {
         args.push(current);
         current = "";
       }
+      hasSingleQuoteDelimiterInToken = false;
     } else {
       current += char;
     }

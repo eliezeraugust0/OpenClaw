@@ -75,6 +75,7 @@ describe("prompt template argument substitution", () => {
 
   it("groups single-quoted prefixes with suffix text", () => {
     expect(parseCommandArgs("'foo'bar next")).toEqual(["foobar", "next"]);
+    expect(parseCommandArgs("'foo'bar'baz' next")).toEqual(["foobarbaz", "next"]);
     expect(parseCommandArgs("--name='foo'bar next")).toEqual(["--name=foobar", "next"]);
     const args = parseCommandArgs("--name='foo'bar next");
     expect(substituteArgs("[$1][$2]", args)).toBe("[--name=foobar][next]");
