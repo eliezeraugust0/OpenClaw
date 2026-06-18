@@ -4,10 +4,7 @@
  * Watches recent tool history for repeated no-progress patterns and circuit-breaker thresholds.
  */
 import { createHash } from "node:crypto";
-import {
-  normalizeNullableString as nonEmptyStringField,
-  normalizeOptionalString as normalizeRunId,
-} from "@openclaw/normalization-core/string-coerce";
+import { normalizeOptionalString as normalizeRunId } from "@openclaw/normalization-core/string-coerce";
 import type { ToolLoopDetectionConfig } from "../config/types.tools.js";
 import type { SessionState, ToolCallRecord } from "../logging/diagnostic-session-state.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
@@ -197,7 +194,7 @@ function stringField(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-function hashExecToolOutcome(details: Record<string, unknown>, text: string): string | undefined {
+function hashExecToolOutcome(details: Record<string, unknown>): string | undefined {
   const status = stringField(details.status);
   if (!status) {
     return undefined;
@@ -349,7 +346,7 @@ function hashToolOutcome(
     return { resultHash: undefined };
   }
   if (toolName === "exec") {
-    const execHash = hashExecToolOutcome(details, text);
+    const execHash = hashExecToolOutcome(details);
     if (execHash) {
       return { resultHash: execHash };
     }
