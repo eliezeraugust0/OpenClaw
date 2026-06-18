@@ -184,18 +184,22 @@ function Get-VersionCommentFromManifest {
 function Get-WindowsNodeVersionForX64Digest {
     param([string]$Digest)
 
-    $releases = gh release list --repo $WindowsNodeRepo --limit 20 --json tagName | ConvertFrom-Json
+    $releases = gh release list --repo $WindowsNodeRepo --limit 50 --json tagName | ConvertFrom-Json
     foreach ($release in $releases) {
         $tag = $release.tagName
-        $assets = gh release view $tag --repo $WindowsNodeRepo --json assets | ConvertFrom-Json
-        $x64Asset = $assets.assets | Where-Object { $_.name -eq "OpenClawCompanion-Setup-x64.exe" } | Select-Object -First 1
-        if (-not $x64Asset) {
-            continue
-        }
+        try {
+            $assets = gh release view $tag --repo $WindowsNodeRepo --json assets 2>$null | ConvertFrom-Json
+            if (-not $assets) { continue }
+            $x64Asset = $assets.assets | Where-Object { $_.name -eq "OpenClawCompanion-Setup-x64.exe" } | Select-Object -First 1
+            if (-not $x64Asset) { continue }
 
-        $assetDigest = ($x64Asset.digest -replace "^sha256:", "").ToLowerInvariant()
-        if ($assetDigest -eq $Digest) {
-            return Get-VersionFromTagName $tag
+            $assetDigest = ($x64Asset.digest -replace "^sha256:", "").ToLowerInvariant()
+            if ($assetDigest -eq $Digest) {
+                return Get-VersionFromTagName $tag
+            }
+        } catch {
+            Write-WarnLine "Failed to inspect release $tag : $_"
+            continue
         }
     }
 
