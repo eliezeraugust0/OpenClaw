@@ -845,7 +845,7 @@ describe("Windows startup fallback", () => {
       });
 
       const runtime = await readScheduledTaskRuntime(nodeEnv);
-      expect(runtime.status).toBe("stopped");
+      expect(runtime.status).toBe("unknown");
       expect(runtime.pid).toBeUndefined();
       expect(inspectPortUsage).not.toHaveBeenCalled();
     });
