@@ -2,6 +2,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { hasInterSessionUserProvenance } from "../../../sessions/input-provenance.js";
+import { isTranscriptOnlyOpenClawAssistantMessage } from "../../../shared/transcript-only-openclaw-assistant.js";
 
 function extractTextMessageContent(content: unknown): string | undefined {
   if (typeof content === "string") {
@@ -43,6 +44,9 @@ export async function getRecentSessionContent(
           const role = msg.role;
           if ((role === "user" || role === "assistant") && "content" in msg && msg.content) {
             if (role === "user" && hasInterSessionUserProvenance(msg)) {
+              continue;
+            }
+            if (isTranscriptOnlyOpenClawAssistantMessage(msg)) {
               continue;
             }
             const text = extractTextMessageContent(msg.content);
