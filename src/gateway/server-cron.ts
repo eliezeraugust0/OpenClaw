@@ -70,6 +70,39 @@ export type GatewayCronState = {
   stopExitWatchers?: () => void;
 };
 
+/**
+ * Decide how an on-exit cron job fires when its watched command exits. An agentTurn
+ * or command payload is EXECUTED via `run` (the standard force-run path the other
+ * schedule kinds use) so the configured payload actually runs instead of only waking
+ * with fallback text; any other payload (systemEvent / main-target notification)
+ * instead `wake`s the captured originating session with the payload text plus the
+ * exit note. Extracted from the watcher wiring so the routing is unit-testable.
+ */
+export async function fireOnExitJob(
+  job: CronJob,
+  exit: { exitCode: number | null },
+  deps: {
+    run: (jobId: string) => Promise<unknown>;
+    wake: (params: { mode: "now"; text: string; sessionKey?: string; agentId?: string }) => unknown;
+  },
+): Promise<void> {
+  if (job.payload.kind === "agentTurn" || job.payload.kind === "command") {
+    await deps.run(job.id);
+    return;
+  }
+  const baseText = resolveJobPayloadTextForMain(job) ?? "A watched process exited.";
+  const exitNote =
+    exit.exitCode === null
+      ? " (watched command terminated by signal)"
+      : ` (watched command exited with code ${exit.exitCode})`;
+  deps.wake({
+    mode: "now",
+    text: `${baseText}${exitNote}`,
+    ...(job.sessionKey ? { sessionKey: job.sessionKey } : {}),
+    ...(job.agentId ? { agentId: job.agentId } : {}),
+  });
+}
+
 /** Pick only the keys whose values are not `undefined` from an object. */
 function pickDefined<T extends Record<string, unknown>>(
   obj: T,
@@ -704,22 +737,20 @@ export function buildGatewayCronService(params: {
     persistCompletion: async (jobId) => {
       await cron.update(jobId, { enabled: false });
     },
-    // On exit, fire the origin-aware wake on the job's captured session so the
-    // woken turn continues the originating conversation/thread (not a throwaway
-    // cron-run child session). Reuses the same wake path as the cron wake tool.
-    fireOnExit: (job, exit) => {
-      const baseText = resolveJobPayloadTextForMain(job) ?? "A watched process exited.";
-      const exitNote =
-        exit.exitCode === null
-          ? " (watched command terminated by signal)"
-          : ` (watched command exited with code ${exit.exitCode})`;
-      cron.wake({
-        mode: "now",
-        text: `${baseText}${exitNote}`,
-        ...(job.sessionKey ? { sessionKey: job.sessionKey } : {}),
-        ...(job.agentId ? { agentId: job.agentId } : {}),
-      });
-    },
+    // On exit, fire the job. An agentTurn/command payload is EXECUTED through the
+    // standard force-run path (the same one at/every/cron jobs use) so the configured
+    // payload actually runs instead of only waking with fallback text. The job was
+    // just disabled by persistCompletion; "force" runs it despite that (one-shot —
+    // isJobDue short-circuits on force before the enabled check). Such a run executes
+    // in the job's own session target (isolated/current/session), consistent with the
+    // other schedule kinds — not the originating thread. A systemEvent payload (or a
+    // main-target notification) instead wakes the captured originating session with
+    // the payload text plus the exit note, as before.
+    fireOnExit: (job, exit) =>
+      fireOnExitJob(job, exit, {
+        run: (jobId) => cron.run(jobId, "force"),
+        wake: (wakeParams) => cron.wake(wakeParams),
+      }),
     logger: cronLogger,
   });
 
