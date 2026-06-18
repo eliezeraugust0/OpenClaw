@@ -19,7 +19,12 @@ const sleepMock = vi.hoisted(() =>
   }),
 );
 const childUnref = vi.hoisted(() => vi.fn());
-const spawn = vi.hoisted(() => vi.fn(() => ({ unref: childUnref })));
+const spawn = vi.hoisted(() =>
+  vi.fn<() => { pid: number | undefined; unref: ReturnType<typeof vi.fn> }>(() => ({
+    pid: undefined,
+    unref: childUnref,
+  })),
+);
 type SpawnSyncResult = {
   pid: number;
   output: (string | null)[];
@@ -260,7 +265,7 @@ beforeEach(() => {
     hints: [],
   });
   spawn.mockReset();
-  spawn.mockImplementation(() => ({ unref: childUnref }));
+  spawn.mockImplementation(() => ({ pid: undefined, unref: childUnref }));
   spawnSync.mockReset();
   spawnSync.mockImplementation(() => ({
     pid: 0,
