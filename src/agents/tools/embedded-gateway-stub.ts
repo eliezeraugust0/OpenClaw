@@ -99,6 +99,7 @@ type SessionTranscriptReadTarget = {
   sessionId: string;
   sessionFile?: string;
   applySessionStartedAtFilter?: boolean;
+  isCurrentActive?: boolean;
 };
 
 const MAX_EMBEDDED_CHAT_HISTORY_FAMILY_READ_TARGETS = 32;
@@ -166,6 +167,22 @@ function resolveFirstExistingTranscriptCandidate(params: {
   ).find((candidate) => fs.existsSync(candidate));
 }
 
+function orderFamilyReadTargetsForOutput(
+  targets: SessionTranscriptReadTarget[],
+  currentSessionId: string,
+): SessionTranscriptReadTarget[] {
+  return targets
+    .map((target, index) => ({ target, index }))
+    .toSorted((left, right) => {
+      const leftRank =
+        left.target.sessionId !== currentSessionId ? 0 : left.target.isCurrentActive ? 2 : 1;
+      const rightRank =
+        right.target.sessionId !== currentSessionId ? 0 : right.target.isCurrentActive ? 2 : 1;
+      return leftRank - rightRank || left.index - right.index;
+    })
+    .map(({ target }) => target);
+}
+
 async function resolveChatHistoryTranscriptReadTargets(params: {
   entry: { sessionId?: string; sessionFile?: string; usageFamilySessionIds?: string[] } | undefined;
   sessionId: string | undefined;
@@ -176,9 +193,10 @@ async function resolveChatHistoryTranscriptReadTargets(params: {
   if (!params.sessionId) {
     return [];
   }
+  const currentSessionId = params.sessionId;
   const sessionIds = params.includeFamily
-    ? resolveHistoryFamilySessionIds(params.entry, params.sessionId)
-    : [params.sessionId];
+    ? resolveHistoryFamilySessionIds(params.entry, currentSessionId)
+    : [currentSessionId];
   const targets: SessionTranscriptReadTarget[] = [];
   const seenFiles = new Set<string>();
   const pushTarget = (target: SessionTranscriptReadTarget): boolean => {
@@ -195,22 +213,24 @@ async function resolveChatHistoryTranscriptReadTargets(params: {
     targets.push({ ...target, ...(resolved ? { sessionFile: resolved } : {}) });
     return targets.length < MAX_EMBEDDED_CHAT_HISTORY_FAMILY_READ_TARGETS;
   };
+  const finalizeTargets = (): SessionTranscriptReadTarget[] =>
+    params.includeFamily ? orderFamilyReadTargetsForOutput(targets, currentSessionId) : targets;
   for (const familySessionId of sessionIds) {
     const archivedFiles = params.includeFamily
       ? await resolveSessionTranscriptResetArchiveCandidatesAsync(
           familySessionId,
           params.storePath,
-          familySessionId === params.sessionId ? params.entry?.sessionFile : undefined,
+          familySessionId === currentSessionId ? params.entry?.sessionFile : undefined,
           params.agentId,
         )
       : [];
     const activeFile =
-      params.includeFamily || familySessionId !== params.sessionId
+      params.includeFamily || familySessionId !== currentSessionId
         ? resolveFirstExistingTranscriptCandidate({
             sessionId: familySessionId,
             storePath: params.storePath,
             sessionFile:
-              familySessionId === params.sessionId ? params.entry?.sessionFile : undefined,
+              familySessionId === currentSessionId ? params.entry?.sessionFile : undefined,
             agentId: params.agentId,
           })
         : await resolveSessionHistoryTranscriptPathAsync(
@@ -222,15 +242,16 @@ async function resolveChatHistoryTranscriptReadTargets(params: {
               allowResetArchiveFallback: true,
             },
           );
-    if (familySessionId === params.sessionId && activeFile) {
+    if (familySessionId === currentSessionId && activeFile) {
       if (
         !pushTarget({
           sessionId: familySessionId,
           sessionFile: activeFile,
           applySessionStartedAtFilter: true,
+          isCurrentActive: true,
         })
       ) {
-        return targets;
+        return finalizeTargets();
       }
     }
     for (const file of archivedFiles) {
@@ -241,10 +262,10 @@ async function resolveChatHistoryTranscriptReadTargets(params: {
           applySessionStartedAtFilter: false,
         })
       ) {
-        return targets;
+        return finalizeTargets();
       }
     }
-    if (familySessionId !== params.sessionId && activeFile) {
+    if (familySessionId !== currentSessionId && activeFile) {
       if (
         !pushTarget({
           sessionId: familySessionId,
@@ -252,11 +273,11 @@ async function resolveChatHistoryTranscriptReadTargets(params: {
           applySessionStartedAtFilter: false,
         })
       ) {
-        return targets;
+        return finalizeTargets();
       }
     }
   }
-  return targets;
+  return finalizeTargets();
 }
 
 async function handleChatHistory(params: Record<string, unknown>): Promise<{
