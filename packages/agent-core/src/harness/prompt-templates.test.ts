@@ -1,6 +1,10 @@
 // Agent Core tests cover prompt templates behavior.
 import { describe, expect, it } from "vitest";
-import { parseCommandArgs, substituteArgs } from "./prompt-templates.js";
+import {
+  formatPromptTemplateInvocation,
+  parseCommandArgs,
+  substituteArgs,
+} from "./prompt-templates.js";
 
 describe("prompt template argument substitution", () => {
   it("parses quoted and multiline arguments", () => {
@@ -30,6 +34,19 @@ describe("prompt template argument substitution", () => {
     );
     const positional = parseCommandArgs("it's broken now");
     expect(substituteArgs("[$1][$2]", positional)).toBe("[it's][broken]");
+  });
+
+  it("formats prompt template invocations with apostrophes and quoted spans", () => {
+    const template = {
+      name: "repair",
+      description: "Repair prompt",
+      content: "Args: $ARGUMENTS\nFirst: $1\nSecond: $2",
+    };
+    const args = parseCommandArgs("don't 'quoted text' next");
+
+    expect(formatPromptTemplateInvocation(template, args)).toBe(
+      "Args: don't quoted text next\nFirst: don't\nSecond: quoted text",
+    );
   });
 
   it("treats an unbalanced quote as a literal but still honors balanced quotes", () => {
