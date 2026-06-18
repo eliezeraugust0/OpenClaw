@@ -11,6 +11,11 @@ export type CliSpawnInvocation = {
   windowsHide?: boolean;
 };
 
+type QmdChildProcess = {
+  pid?: number;
+  kill: (signal?: NodeJS.Signals) => boolean;
+};
+
 export type QmdBinaryUnavailableReason = "binary" | "workspace-cwd";
 
 export type QmdBinaryUnavailable = {
@@ -92,10 +97,11 @@ export async function checkQmdBinaryAvailability(params: {
       shell: spawnInvocation.shell,
       windowsHide: spawnInvocation.windowsHide,
       stdio: "ignore",
+      detached: shouldUseQmdProcessGroup(),
     });
     const timeoutMs = resolveSafeTimeoutDelayMs(params.timeoutMs ?? 2_000, { minMs: 0 });
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      signalQmdProcessTree(child, "SIGKILL");
       finish({
         available: false,
         reason: "binary",
@@ -108,7 +114,7 @@ export async function checkQmdBinaryAvailability(params: {
     });
     child.once("spawn", () => {
       didSpawn = true;
-      child.kill();
+      signalQmdProcessTree(child);
       finish({ available: true });
     });
     child.once("close", () => {
@@ -190,6 +196,7 @@ export async function runCliCommand(params: {
       cwd: params.cwd,
       shell: params.spawnInvocation.shell,
       windowsHide: params.spawnInvocation.windowsHide,
+      detached: shouldUseQmdProcessGroup(),
     });
     let stdout = "";
     let stderr = "";
@@ -201,17 +208,14 @@ export async function runCliCommand(params: {
       params.timeoutMs === undefined ? undefined : resolveSafeTimeoutDelayMs(params.timeoutMs);
     const timer = timeoutMs
       ? setTimeout(() => {
-          child.kill("SIGKILL");
+          signalQmdProcessTree(child, "SIGKILL");
           settle(() =>
             reject(new Error(`${params.commandSummary} timed out after ${timeoutMs}ms`)),
           );
         }, timeoutMs)
       : null;
     const onAbort = () => {
-      child.kill("SIGKILL");
-      if (timer) {
-        clearTimeout(timer);
-      }
+      signalQmdProcessTree(child, "SIGKILL");
       settle(() => reject(abortReason(signal, params.commandSummary)));
     };
     function settle(run: () => void): void {
@@ -219,6 +223,9 @@ export async function runCliCommand(params: {
         return;
       }
       settled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
       signal?.removeEventListener("abort", onAbort);
       run();
     }
@@ -237,15 +244,9 @@ export async function runCliCommand(params: {
       stderrTruncated = stderrTruncated || next.truncated;
     });
     child.on("error", (err) => {
-      if (timer) {
-        clearTimeout(timer);
-      }
       settle(() => reject(err));
     });
     child.on("close", (code, closeSignal) => {
-      if (timer) {
-        clearTimeout(timer);
-      }
       settle(() => {
         if (!discardStdout && (stdoutTruncated || stderrTruncated)) {
           reject(
@@ -271,6 +272,30 @@ export async function runCliCommand(params: {
       });
     });
   });
+}
+
+function shouldUseQmdProcessGroup(): boolean {
+  return process.platform !== "win32";
+}
+
+function signalQmdProcessTree(child: QmdChildProcess, signal?: NodeJS.Signals): void {
+  if (shouldUseQmdProcessGroup() && typeof child.pid === "number") {
+    try {
+      if (signal === undefined) {
+        process.kill(-child.pid);
+      } else {
+        process.kill(-child.pid, signal);
+      }
+      return;
+    } catch {
+      // Fall back to the direct child if the process group already disappeared.
+    }
+  }
+  if (signal === undefined) {
+    child.kill();
+  } else {
+    child.kill(signal);
+  }
 }
 
 class CliCommandError extends Error {
