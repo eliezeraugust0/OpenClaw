@@ -587,10 +587,25 @@ function isSessionSummaryContainedInRange(
   startMs: number,
   endMs: number,
 ): boolean {
+  if (summary.firstActivity === undefined || summary.lastActivity === undefined) {
+    return false;
+  }
+  return summary.firstActivity >= startMs && summary.lastActivity <= endMs;
+}
+
+function hasUntimestampedCachedTranscriptEntry(
+  entry: UsageCostCacheFileEntry | undefined,
+): boolean {
   return (
-    (summary.firstActivity === undefined || summary.firstActivity >= startMs) &&
-    (summary.lastActivity === undefined || summary.lastActivity <= endMs)
+    entry?.transcriptEntries?.some((transcriptEntry) => transcriptEntry.timestamp === undefined) ??
+    false
   );
+}
+
+function rangeRequiresTimestampedTranscriptEntries(params: { startMs?: number }): boolean {
+  // All/range=all callers may pass startMs=0 plus a finite endMs; legacy
+  // untimestamped rows still count there, but selected bounded ranges cannot.
+  return params.startMs !== undefined && Number.isFinite(params.startMs) && params.startMs > 0;
 }
 
 function buildSessionCostSummaryFromCacheEntry(params: {
@@ -627,9 +642,13 @@ function buildSessionCostSummaryFromCacheEntry(params: {
   let lastActivity: number | undefined;
   let lastUserTimestamp: number | undefined;
   const maxLatencyMs = 12 * 60 * 60 * 1000;
+  const requiresTimestamp = rangeRequiresTimestampedTranscriptEntries(params);
 
   for (const entry of params.entry.transcriptEntries) {
     const ts = entry.timestamp;
+    if (ts === undefined && requiresTimestamp) {
+      continue;
+    }
     if (ts !== undefined && ts < params.startMs) {
       continue;
     }
@@ -1785,7 +1804,8 @@ export async function loadSessionCostSummaryFromCache(params: {
     summary &&
     params.startMs !== undefined &&
     params.endMs !== undefined &&
-    !isSessionSummaryContainedInRange(summary, params.startMs, params.endMs)
+    (!isSessionSummaryContainedInRange(summary, params.startMs, params.endMs) ||
+      hasUntimestampedCachedTranscriptEntry(entry))
   ) {
     summary = entry
       ? buildSessionCostSummaryFromCacheEntry({
@@ -2157,6 +2177,7 @@ export async function loadSessionCostSummary(params: {
   let lastUserTimestamp: number | undefined;
   const MAX_LATENCY_MS = 12 * 60 * 60 * 1000;
   const resolveCost = createUsageCostResolver(params.config);
+  const requiresTimestamp = rangeRequiresTimestampedTranscriptEntries(params);
 
   await scanTranscriptFile({
     filePath: sessionFile,
@@ -2164,6 +2185,9 @@ export async function loadSessionCostSummary(params: {
     resolveCost,
     onEntry: (entry) => {
       const ts = entry.timestamp?.getTime();
+      if (ts === undefined && requiresTimestamp) {
+        return;
+      }
 
       // Filter by date range if specified
       if (params.startMs !== undefined && ts !== undefined && ts < params.startMs) {
