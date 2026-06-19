@@ -180,7 +180,12 @@ function canonicalizeCronToolSchedule(value: Record<string, unknown>): void {
     schedule.kind = "cron";
   }
 
-  for (const key of ["anchorMs", "tz", "staggerMs"] as const) {
+  const movedCommand = moveDefinedField({ source: value, target: schedule, from: "command" });
+  if (movedCommand && !isCronScheduleKind(schedule.kind)) {
+    schedule.kind = "on-exit";
+  }
+
+  for (const key of ["anchorMs", "tz", "staggerMs", "cwd"] as const) {
     hasSchedule = moveDefinedField({ source: value, target: schedule, from: key }) || hasSchedule;
   }
   hasSchedule =
@@ -200,6 +205,8 @@ function canonicalizeCronToolSchedule(value: Record<string, unknown>): void {
       schedule.kind = "every";
     } else if (schedule.expr !== undefined) {
       schedule.kind = "cron";
+    } else if (schedule.command !== undefined) {
+      schedule.kind = "on-exit";
     }
   }
 
