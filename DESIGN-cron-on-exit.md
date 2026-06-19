@@ -10,11 +10,11 @@ A new cron **schedule kind** `on-exit`, executed by a **gateway-supervisor-owned
 
 - `CronSchedule` gains `{ kind: "on-exit"; command: string; cwd?: string }` (PID-watch variant deferred).
 - `computeNextRunAtMs()` returns `undefined` for `on-exit` → the time-based timer never fires it.
-- `buildGatewayCronService` injects a `watchExit(job)` dep backed by `getProcessSupervisor()`:
-  - On job add/load with an `on-exit` schedule + `enabled`, spawn the command via `supervisor.spawn({ mode:"child", scopeKey:"cron-watch:<jobId>", argv:["bash","-lc",command], captureOutput:true })`.
-  - The watcher lives under the **gateway** supervisor tree, so per-turn teardown never touches it.
-  - `await run.wait()` → on exit, call existing `enqueueRun(jobId)`; the job's `payload.text` is augmented with the exit code + last output lines so the woken turn sees the result.
-  - Job `remove`/`disable` → `supervisor.cancelScope("cron-watch:<jobId>")`.
+- `createCronExitWatchers()` (extracted into `src/gateway/cron-exit-watchers.ts`, wired from `buildGatewayCronService` via `reconcileExitWatchers()` / `stopExitWatchers()`) owns the watcher lifecycle, backed by `getProcessSupervisor()`. It exposes `reconcile(jobs) / cancel(jobId) / cancelAll() / activeJobIds()`.
+  - On reconcile, each enabled `on-exit` job reserves a watcher slot synchronously (with an `armToken`), then spawns the command via `supervisor.spawn({ mode:"child", scopeKey:"cron-exit:<jobId>", replaceExistingScope:true, argv:[shell.command, ...shell.argsFor(command)], cwd?, captureOutput:true })`. The shell is platform-aware via `resolveExitWatchShell()`: `cmd.exe /d /s /c` on Windows, `bash -lc` on POSIX.
+  - The watcher lives under the **gateway** supervisor tree, so per-turn CLI teardown never touches it. An async spawn/wait that loses ownership (job cancelled or re-armed for a changed command/cwd) is a no-op via the `armToken`/slot-identity check.
+  - `await run.wait()` → on exit, the one-shot completion is **persisted (the job disabled in the store) BEFORE the job fires**, fail-closed: if the store write or `run.wait()` rejects, the job does NOT fire — so a gateway restart cannot re-arm and double-fire the same exit. Only then does it fire via the existing cron run pipeline; the woken turn sees the exit code + last output lines.
+  - Job `remove`/`disable`, or a changed command/cwd → `reconcile()` cancels or re-arms the watcher (`cancel(jobId)`; `cancelAll()` on shutdown).
 - Delivery to the originating conversation is the **existing** `executeMainSessionCronJob` path (`resolveMainSessionCronDeliveryContext`) — already correct on main; no dependency on #83738.
 
 ## Reuse / no new delivery code
