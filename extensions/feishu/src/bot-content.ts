@@ -177,6 +177,45 @@ export function parseMessageContent(content: string, messageType: string): strin
   }
 }
 
+/** Extract human-readable text from a Feishu interactive/card message body. */
+function extractInteractiveText(parsed: Record<string, unknown>): string | null {
+  // Try header title text (most common pattern)
+  const title = (parsed.header as Record<string, unknown> | undefined)?.title as
+    | Record<string, unknown>
+    | undefined;
+  if (title) {
+    const tag = title.tag as string | undefined;
+    const plain = title.content as string | undefined;
+    if (tag === "plain_text" && plain) return plain;
+    if (tag === "markdown" && plain) return plain;
+    // Nested text array
+    const textArr = title.text as Array<{ tag?: string; content?: string }> | undefined;
+    if (textArr?.length) {
+      return textArr.map((t) => t.content ?? "").join("");
+    }
+  }
+  // Try config title
+  const configTitle = (
+    (parsed.config as Record<string, unknown> | undefined)?.title as
+      | Record<string, unknown>
+      | undefined
+  )?.content as string | undefined;
+  if (configTitle) return configTitle;
+  // Try first element's text content
+  const elements = parsed.elements as Array<Record<string, unknown>> | undefined;
+  if (elements?.length) {
+    for (const el of elements) {
+      const elText = (el.text as Record<string, unknown> | undefined)?.content as
+        | string
+        | undefined;
+      if (elText) return elText;
+      const elTag = el.tag as string | undefined;
+      if (elTag === "markdown") return (el.content as string) || null;
+    }
+  }
+  return null;
+}
+
 function formatSubMessageContent(content: string, contentType: string): string {
   try {
     const parsed = JSON.parse(content);
@@ -197,6 +236,10 @@ function formatSubMessageContent(content: string, contentType: string): string {
         return "[Sticker]";
       case "merge_forward":
         return "[Nested Merged Forward]";
+      case "interactive":
+        // FIX #77909: Extract text from interactive/card content instead of
+        // returning bare "[interactive]" which discards all information.
+        return extractInteractiveText(parsed) || "[Interactive Card]";
       default:
         return `[${contentType}]`;
     }
@@ -227,7 +270,14 @@ export function parseMergeForwardContent(params: { content: string; log?: Feishu
   if (!Array.isArray(items) || items.length === 0) {
     return "[Merged and Forwarded Message - no sub-messages]";
   }
-  const subMessages = items.filter((item) => item.upper_message_id);
+  // FIX #77909: Include all items, not only those with upper_message_id.
+  // Interactive/card sub-messages in a merge-forward may not have
+  // upper_message_id and were silently dropped, losing their content.
+  // Exclude the root merge_forward container to avoid rendering it as
+  // a sub-message (it has no content).
+  const subMessages = items.filter(
+    (item) => Boolean(item.upper_message_id) || item.msg_type !== "merge_forward",
+  );
   if (subMessages.length === 0) {
     return "[Merged and Forwarded Message - no sub-messages found]";
   }
