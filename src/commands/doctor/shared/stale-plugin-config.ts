@@ -338,6 +338,14 @@ function formatStalePluginHitWarning(hit: StalePluginConfigHit): string {
   return `- ${hit.pathLabel}: model override references missing channel plugin "${hit.pluginId}".`;
 }
 
+function normalizedPluginIdSet(pluginIds: readonly string[]): Set<string> {
+  return new Set(
+    pluginIds
+      .map((pluginId) => normalizePluginId(pluginId))
+      .filter((pluginId): pluginId is string => Boolean(pluginId)),
+  );
+}
+
 /** Format warnings for stale plugin config hits. */
 export function collectStalePluginConfigWarnings(params: {
   hits: StalePluginConfigHit[];
@@ -394,7 +402,7 @@ export function maybeRepairStalePluginConfig(
 
   const allowIds = hits.filter((hit) => hit.surface === "allow").map((hit) => hit.pluginId);
   if (allowIds.length > 0 && Array.isArray(nextPlugins?.allow)) {
-    const staleAllowIds = new Set(allowIds.map((pluginId) => normalizePluginId(pluginId)));
+    const staleAllowIds = normalizedPluginIdSet(allowIds);
     nextPlugins.allow = nextPlugins.allow.filter(
       (pluginId) => typeof pluginId !== "string" || !staleAllowIds.has(normalizePluginId(pluginId)),
     );
@@ -402,7 +410,7 @@ export function maybeRepairStalePluginConfig(
 
   const denyIds = hits.filter((hit) => hit.surface === "deny").map((hit) => hit.pluginId);
   if (denyIds.length > 0 && Array.isArray(nextPlugins?.deny)) {
-    const staleDenyIds = new Set(denyIds.map((pluginId) => normalizePluginId(pluginId)));
+    const staleDenyIds = normalizedPluginIdSet(denyIds);
     nextPlugins.deny = nextPlugins.deny.filter(
       (pluginId) => typeof pluginId !== "string" || !staleDenyIds.has(normalizePluginId(pluginId)),
     );
@@ -412,7 +420,7 @@ export function maybeRepairStalePluginConfig(
   if (entryIds.length > 0) {
     const entries = asObjectRecord(nextPlugins?.entries);
     if (entries) {
-      const staleEntryIds = new Set(entryIds.map((pluginId) => normalizePluginId(pluginId)));
+      const staleEntryIds = normalizedPluginIdSet(entryIds);
       for (const pluginId of Object.keys(entries)) {
         if (staleEntryIds.has(normalizePluginId(pluginId))) {
           delete entries[pluginId];
