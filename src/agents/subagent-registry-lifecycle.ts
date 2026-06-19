@@ -120,7 +120,9 @@ function resolveExpiredExplicitRunDeadlineMs(params: {
 function doesNotRequireCompletionDelivery(entry: SubagentRunRecord): boolean {
   return (
     entry.expectsCompletionMessage === false ||
-    (entry.completion?.required === false && entry.delivery?.status === "not_required")
+    (typeof entry.endedAt === "number" &&
+      entry.completion?.required === false &&
+      entry.delivery?.status === "not_required")
   );
 }
 

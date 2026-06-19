@@ -150,6 +150,25 @@ describe("check-gateway-watch-regression", () => {
     }
   });
 
+  it("runs gateway watch through the parent Node binary", () => {
+    const nodeExecPath = "/opt/hostedtoolcache/node/24.11.1/x64/bin/node";
+    const command = buildTimedWatchCommand(
+      "watch.pid",
+      "watch.time",
+      "/tmp/openclaw-watch",
+      19042,
+      {
+        existsSync: (candidate: string) =>
+          candidate === "/usr/bin/bash" || candidate === "/usr/bin/time",
+        nodeExecPath,
+      },
+    );
+    const shellSource = command.args.at(-1);
+
+    expect(shellSource).toContain(`exec '${nodeExecPath}' scripts/watch-node.mjs gateway --force`);
+    expect(command.env.PATH?.split(path.delimiter)[0]).toBe(path.dirname(nodeExecPath));
+  });
+
   it("fails the regression gate when gateway watch never becomes ready", () => {
     const findings = collectGatewayWatchFindings({
       cpuMs: 0,

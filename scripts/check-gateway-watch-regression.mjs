@@ -54,6 +54,10 @@ const WATCH_BUILD_DETECTION_MAX_CHARS = 4096;
 const NON_NEGATIVE_INTEGER_PATTERN = /^(0|[1-9]\d*)$/u;
 const ANSI_ESCAPE_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g");
 
+function shellQuote(value) {
+  return `'${String(value).replaceAll("'", "'\\''")}'`;
+}
+
 /**
  * Appends watch output while preserving only the diagnostic tail.
  */
@@ -499,18 +503,21 @@ export function buildTimedWatchCommand(
   // CI env hooks can contain bash-only `declare` lines; running the watch shell
   // under sh delays gateway readiness behind stderr noise before the idle window.
   const shellPath = deps.shellPath ?? resolveTimedWatchShell(deps);
+  const nodeExecPath = deps.nodeExecPath ?? process.execPath;
   const shellSource = [
     'echo "$$" > "$OPENCLAW_WATCH_PID_FILE"',
     'mkdir -p "$OPENCLAW_STATE_DIR"',
     `printf '%s\n' '{"gateway":{"controlUi":{"enabled":false}},"plugins":{"enabled":false}}' > "$OPENCLAW_CONFIG_PATH"`,
-    `exec node scripts/watch-node.mjs gateway --force --allow-unconfigured --port ${String(port)} --token watch-regression-token`,
+    `exec ${shellQuote(nodeExecPath)} scripts/watch-node.mjs gateway --force --allow-unconfigured --port ${String(port)} --token watch-regression-token`,
   ].join("\n");
+  const nodeBinDir = path.dirname(nodeExecPath);
   const env = {
     OPENCLAW_WATCH_PID_FILE: pidFilePath,
     HOME: isolatedHomeDir,
     OPENCLAW_HOME: isolatedHomeDir,
     OPENCLAW_CONFIG_PATH: isolatedConfigPath,
     OPENCLAW_STATE_DIR: isolatedStateDir,
+    PATH: `${nodeBinDir}${path.delimiter}${process.env.PATH ?? ""}`,
     XDG_CONFIG_HOME: path.join(isolatedHomeDir, ".config"),
     ...WATCH_GATEWAY_SKIP_ENV,
   };
