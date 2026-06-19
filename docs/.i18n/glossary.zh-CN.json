@@ -1226,5 +1226,9 @@
   {
     "source": "Microsoft Foundry plugin",
     "target": "Microsoft Foundry plugin"
+  },
+  {
+    "source": "Zalo ClawBot",
+    "target": "Zalo ClawBot"
   }
 ]

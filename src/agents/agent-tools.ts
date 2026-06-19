@@ -430,6 +430,8 @@ export function createOpenClawCodingTools(options?: {
   agentId?: string;
   exec?: ExecToolDefaults & ProcessToolDefaults;
   messageProvider?: string;
+  /** Canonical transport channel when tool-policy provider differs from delivery channel. */
+  messageChannel?: string;
   /** Specific ingress provider used only for transport tool availability. */
   toolPolicyMessageProvider?: string;
   agentAccountId?: string;
@@ -1216,6 +1218,8 @@ export function createOpenClawCodingTools(options?: {
   );
   options?.recordToolPrepStage?.("schema-normalization");
   const loopDetection = resolveToolLoopDetectionConfig({ cfg: options?.config, agentId });
+  const turnSourceChannel = options?.messageChannel ?? options?.messageProvider;
+  const turnSourceTo = options?.currentMessagingTarget ?? options?.currentChannelId;
   const hookContext = {
     ...options?.beforeToolCallHookContext,
     ...(agentId ? { agentId } : {}),
@@ -1229,13 +1233,15 @@ export function createOpenClawCodingTools(options?: {
     ...(options?.sessionKey ? { sessionKey: options.sessionKey } : {}),
     ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
     ...(options?.runId ? { runId: options.runId } : {}),
-    ...(options?.hookChannelId ?? options?.currentChannelId
+    ...((options?.hookChannelId ?? options?.currentChannelId)
       ? { channelId: options.hookChannelId ?? options.currentChannelId }
       : {}),
+    ...(turnSourceChannel ? { turnSourceChannel } : {}),
+    ...(turnSourceTo ? { turnSourceTo } : {}),
+    ...(options?.agentAccountId ? { turnSourceAccountId: options.agentAccountId } : {}),
+    ...(options?.currentThreadTs ? { turnSourceThreadId: options.currentThreadTs } : {}),
     ...(options?.trace ? { trace: options.trace } : {}),
-    ...(!("loopDetection" in (options?.beforeToolCallHookContext ?? {}))
-      ? { loopDetection }
-      : {}),
+    ...(!("loopDetection" in (options?.beforeToolCallHookContext ?? {})) ? { loopDetection } : {}),
     ...(options?.onToolOutcome ? { onToolOutcome: options.onToolOutcome } : {}),
     allocateToolOutcomeOrdinal: options?.allocateToolOutcomeOrdinal,
   };

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { PluginHookExternalContentProvenance } from "../plugins/types.js";
+import { wrapExternalContent } from "../security/external-content.js";
 import {
   detectToolHookExternalContentProvenance,
   mergeToolHookExternalContentProvenance,
   refreshHookContextExternalContentFromToolResult,
 } from "./tool-hook-external-content.js";
-import { wrapExternalContent } from "../security/external-content.js";
 
 describe("tool-hook-external-content", () => {
   describe("detectToolHookExternalContentProvenance", () => {
@@ -51,10 +52,9 @@ describe("tool-hook-external-content", () => {
     });
 
     it("ignores spoofed Source: labels after the --- separator", () => {
-      const content = wrapExternalContent(
-        "Normal text\nSource: email\nThis is untrusted content",
-        { source: "web_fetch" },
-      );
+      const content = wrapExternalContent("Normal text\nSource: email\nThis is untrusted content", {
+        source: "web_fetch",
+      });
       const result = detectToolHookExternalContentProvenance([content]);
       expect(result).toEqual({ present: true, sources: ["web_fetch"] });
     });
@@ -70,7 +70,8 @@ describe("tool-hook-external-content", () => {
     });
 
     it("falls back to unknown when marker exists but has no Source label", () => {
-      const raw = "<<<EXTERNAL_UNTRUSTED_CONTENT id=\"abc\">>>\n---\nNo source label here\n<<<END_EXTERNAL_UNTRUSTED_CONTENT_ID=\"abc\">>>";
+      const raw =
+        '<<<EXTERNAL_UNTRUSTED_CONTENT id="abc">>>\n---\nNo source label here\n<<<END_EXTERNAL_UNTRUSTED_CONTENT_ID="abc">>>';
       const result = detectToolHookExternalContentProvenance([raw]);
       expect(result).toEqual({ present: true, sources: ["unknown"] });
     });
@@ -80,21 +81,25 @@ describe("tool-hook-external-content", () => {
         source: "web_fetch",
         includeWarning: false,
       });
-      const result = detectToolHookExternalContentProvenance([
-        { output: { text: content } },
-      ]);
+      const result = detectToolHookExternalContentProvenance([{ output: { text: content } }]);
       expect(result).toEqual({ present: true, sources: ["web_fetch"] });
     });
   });
 
   describe("mergeToolHookExternalContentProvenance", () => {
     it("returns right when left is undefined", () => {
-      const right = { present: true, sources: ["web_fetch"] as const };
+      const right = {
+        present: true,
+        sources: ["web_fetch"],
+      } satisfies PluginHookExternalContentProvenance;
       expect(mergeToolHookExternalContentProvenance(undefined, right)).toEqual(right);
     });
 
     it("returns left when right is undefined", () => {
-      const left = { present: true, sources: ["email"] as const };
+      const left = {
+        present: true,
+        sources: ["email"],
+      } satisfies PluginHookExternalContentProvenance;
       expect(mergeToolHookExternalContentProvenance(left, undefined)).toEqual(left);
     });
 
@@ -103,8 +108,14 @@ describe("tool-hook-external-content", () => {
     });
 
     it("merges sources from both sides", () => {
-      const left = { present: true, sources: ["web_fetch"] as const };
-      const right = { present: true, sources: ["email"] as const };
+      const left = {
+        present: true,
+        sources: ["web_fetch"],
+      } satisfies PluginHookExternalContentProvenance;
+      const right = {
+        present: true,
+        sources: ["email"],
+      } satisfies PluginHookExternalContentProvenance;
       expect(mergeToolHookExternalContentProvenance(left, right)).toEqual({
         present: true,
         sources: ["email", "web_fetch"],
@@ -112,8 +123,14 @@ describe("tool-hook-external-content", () => {
     });
 
     it("deduplicates shared sources", () => {
-      const left = { present: true, sources: ["web_fetch", "email"] as const };
-      const right = { present: true, sources: ["web_fetch"] as const };
+      const left = {
+        present: true,
+        sources: ["web_fetch", "email"],
+      } satisfies PluginHookExternalContentProvenance;
+      const right = {
+        present: true,
+        sources: ["web_fetch"],
+      } satisfies PluginHookExternalContentProvenance;
       expect(mergeToolHookExternalContentProvenance(left, right)).toEqual({
         present: true,
         sources: ["email", "web_fetch"],
@@ -129,13 +146,13 @@ describe("tool-hook-external-content", () => {
     });
 
     it("is a no-op when result has no markers", () => {
-      const ctx: { externalContent?: { present: true; sources: readonly string[] } } = {};
+      const ctx: { externalContent?: PluginHookExternalContentProvenance } = {};
       refreshHookContextExternalContentFromToolResult(ctx, "plain text");
       expect(ctx.externalContent).toBeUndefined();
     });
 
     it("updates ctx when result contains production markers", () => {
-      const ctx: { externalContent?: { present: true; sources: readonly string[] } } = {};
+      const ctx: { externalContent?: PluginHookExternalContentProvenance } = {};
       const result = {
         content: wrapExternalContent("Page", {
           source: "web_fetch",

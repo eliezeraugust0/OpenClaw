@@ -3,7 +3,6 @@ import type { PluginHookExternalContentProvenance } from "../plugins/types.js";
 type ToolHookExternalContentSource = PluginHookExternalContentProvenance["sources"][number];
 
 const EXTERNAL_CONTENT_MARKER = "<<<EXTERNAL_UNTRUSTED_CONTENT";
-const EXTERNAL_CONTENT_END_MARKER = "<<<END_EXTERNAL_UNTRUSTED_CONTENT";
 const EXTERNAL_CONTENT_SOURCE_ORDER: ToolHookExternalContentSource[] = [
   "email",
   "webhook",
