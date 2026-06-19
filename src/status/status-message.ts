@@ -330,11 +330,28 @@ const readUsageFromSessionLog = (
       sessionId,
       storePath,
     };
-    const snapshot = readRecentSessionUsageFromTranscript(transcriptScope, 256 * 1024);
-    if (!snapshot) {
-      return undefined;
-    }
     const fullSnapshot = readLatestSessionUsageFromTranscript(transcriptScope);
+    const snapshot = readRecentSessionUsageFromTranscript(transcriptScope, 256 * 1024);
+    const costUsd =
+      typeof fullSnapshot?.costUsd === "number" && Number.isFinite(fullSnapshot.costUsd)
+        ? fullSnapshot.costUsd
+        : typeof snapshot?.costUsd === "number" && Number.isFinite(snapshot.costUsd)
+          ? snapshot.costUsd
+          : undefined;
+    if (!snapshot) {
+      return costUsd !== undefined
+        ? {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            promptTokens: 0,
+            total: 0,
+            totalTokensFresh: false,
+            costUsd,
+          }
+        : undefined;
+    }
 
     const input = snapshot.inputTokens ?? 0;
     const output = snapshot.outputTokens ?? 0;
@@ -342,7 +359,7 @@ const readUsageFromSessionLog = (
     const cacheWrite = snapshot.cacheWrite ?? 0;
     const promptTokens = snapshot.totalTokens ?? input + cacheRead + cacheWrite;
     const total = promptTokens + output;
-    if (promptTokens === 0 && total === 0) {
+    if (promptTokens === 0 && total === 0 && costUsd === undefined) {
       return undefined;
     }
     const model = snapshot.modelProvider
@@ -350,13 +367,6 @@ const readUsageFromSessionLog = (
         ? `${snapshot.modelProvider}/${snapshot.model}`
         : snapshot.modelProvider
       : snapshot.model;
-    const costUsd =
-      typeof fullSnapshot?.costUsd === "number" && Number.isFinite(fullSnapshot.costUsd)
-        ? fullSnapshot.costUsd
-        : typeof snapshot.costUsd === "number" && Number.isFinite(snapshot.costUsd)
-          ? snapshot.costUsd
-          : undefined;
-
     return {
       input,
       output,
