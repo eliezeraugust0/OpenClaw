@@ -492,7 +492,11 @@ async function dispatchDiscordCommandInteraction(params: {
     provider: menuModelContext?.provider,
     model: menuModelContext?.model,
   });
-  if (menu) {
+  const pickerCommandContext = shouldOpenDiscordModelPickerFromCommand({
+    command,
+    commandArgs,
+  });
+  if (menu && pickerCommandContext !== "model") {
     const menuPayload = buildDiscordCommandArgMenu({
       command,
       menu,
@@ -584,10 +588,6 @@ async function dispatchDiscordCommandInteraction(params: {
     return { accepted: true, effectiveRoute };
   }
 
-  const pickerCommandContext = shouldOpenDiscordModelPickerFromCommand({
-    command,
-    commandArgs,
-  });
   if (pickerCommandContext) {
     await replyWithDiscordModelPickerProviders({
       interaction,
