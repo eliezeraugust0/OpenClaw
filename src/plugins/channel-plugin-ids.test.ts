@@ -1130,6 +1130,21 @@ describe("resolveGatewayStartupPluginIds", () => {
       ["browser"],
     ],
     [
+      "does not load memory embedding provider owners when the canonical recall slot is disabled",
+      {
+        channels: {},
+        agents: {
+          defaults: {
+            memorySearch: { provider: "openai", fallback: "ollama" },
+          },
+        },
+        plugins: {
+          slots: { "memory.recall": "none" },
+        },
+      } as OpenClawConfig,
+      ["browser"],
+    ],
+    [
       "ignores memory embedding fallbacks when primary provider is fts-only",
       {
         channels: {},

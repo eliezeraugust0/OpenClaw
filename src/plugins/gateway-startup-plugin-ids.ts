@@ -549,7 +549,11 @@ function readMemorySearchEnabled(
 }
 
 function isMemorySlotExplicitlyDisabled(config: OpenClawConfig): boolean {
-  return normalizeOptionalLowercaseString(config.plugins?.slots?.memory) === "none";
+  return (
+    normalizeOptionalLowercaseString(
+      config.plugins?.slots?.["memory.recall"] ?? config.plugins?.slots?.memory,
+    ) === "none"
+  );
 }
 
 export type MemoryEmbeddingStartupProviderSource = "provider" | "fallback";
