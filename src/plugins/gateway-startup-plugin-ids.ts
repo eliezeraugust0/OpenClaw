@@ -1295,6 +1295,76 @@ function manifestOwnsConfiguredMemoryEmbeddingProvider(params: {
   });
 }
 
+type StartupActivationParams = {
+  plugin: InstalledPluginIndexRecord;
+  config: OpenClawConfig;
+  pluginsConfig: NormalizedPluginsConfig;
+  activationSource: {
+    plugins: NormalizedPluginsConfig;
+    rootConfig?: OpenClawConfig;
+  };
+  platform?: NodeJS.Platform;
+};
+
+function passesStartupConfigGate(params: {
+  pluginId: string;
+  pluginsConfig: NormalizedPluginsConfig;
+  activationSourcePlugins: NormalizedPluginsConfig;
+}): boolean {
+  if (!params.pluginsConfig.enabled || !params.activationSourcePlugins.enabled) {
+    return false;
+  }
+  if (
+    params.pluginsConfig.deny.includes(params.pluginId) ||
+    params.activationSourcePlugins.deny.includes(params.pluginId)
+  ) {
+    return false;
+  }
+  return (
+    params.pluginsConfig.entries[params.pluginId]?.enabled !== false &&
+    params.activationSourcePlugins.entries[params.pluginId]?.enabled !== false
+  );
+}
+
+function resolveStartupActivationState(params: StartupActivationParams) {
+  return resolveEffectivePluginActivationState({
+    id: params.plugin.pluginId,
+    origin: params.plugin.origin,
+    config: params.pluginsConfig,
+    rootConfig: params.config,
+    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
+    activationSource: params.activationSource,
+  });
+}
+
+function canStartEnabledConfiguredPlugin(
+  params: StartupActivationParams & {
+    canUseActivationState: (
+      activationState: ReturnType<typeof resolveEffectivePluginActivationState>,
+    ) => boolean;
+  },
+): boolean {
+  if (
+    !passesStartupConfigGate({
+      pluginId: params.plugin.pluginId,
+      pluginsConfig: params.pluginsConfig,
+      activationSourcePlugins: params.activationSource.plugins,
+    })
+  ) {
+    return false;
+  }
+  return params.canUseActivationState(resolveStartupActivationState(params));
+}
+
+function canStartBundledOrExplicitConfiguredPlugin(params: StartupActivationParams): boolean {
+  return canStartEnabledConfiguredPlugin({
+    ...params,
+    canUseActivationState: (activationState) =>
+      activationState.enabled &&
+      (params.plugin.origin === "bundled" || activationState.explicitlyEnabled),
+  });
+}
+
 function canStartConfiguredGenerationProviderPlugin(params: {
   plugin: InstalledPluginIndexRecord;
   manifest: PluginManifestRecord | undefined;
@@ -1315,33 +1385,7 @@ function canStartConfiguredGenerationProviderPlugin(params: {
   ) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSource.plugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSource.plugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSource.plugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  const activationState = resolveEffectivePluginActivationState({
-    id: params.plugin.pluginId,
-    origin: params.plugin.origin,
-    config: params.pluginsConfig,
-    rootConfig: params.config,
-    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
-    activationSource: params.activationSource,
-  });
-  return (
-    activationState.enabled &&
-    (params.plugin.origin === "bundled" || activationState.explicitlyEnabled)
-  );
+  return canStartBundledOrExplicitConfiguredPlugin(params);
 }
 
 function canStartConfiguredVoiceProviderPlugin(params: {
@@ -1364,33 +1408,7 @@ function canStartConfiguredVoiceProviderPlugin(params: {
   ) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSource.plugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSource.plugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSource.plugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  const activationState = resolveEffectivePluginActivationState({
-    id: params.plugin.pluginId,
-    origin: params.plugin.origin,
-    config: params.pluginsConfig,
-    rootConfig: params.config,
-    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
-    activationSource: params.activationSource,
-  });
-  return (
-    activationState.enabled &&
-    (params.plugin.origin === "bundled" || activationState.explicitlyEnabled)
-  );
+  return canStartBundledOrExplicitConfiguredPlugin(params);
 }
 
 function canStartConfiguredMemoryEmbeddingProviderPlugin(params: {
@@ -1413,30 +1431,10 @@ function canStartConfiguredMemoryEmbeddingProviderPlugin(params: {
   ) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSource.plugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSource.plugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSource.plugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  const activationState = resolveEffectivePluginActivationState({
-    id: params.plugin.pluginId,
-    origin: params.plugin.origin,
-    config: params.pluginsConfig,
-    rootConfig: params.config,
-    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
-    activationSource: params.activationSource,
+  return canStartEnabledConfiguredPlugin({
+    ...params,
+    canUseActivationState: (activationState) => activationState.enabled,
   });
-  return activationState.enabled;
 }
 
 function canStartConfiguredModelProviderPlugin(params: {
@@ -1459,33 +1457,7 @@ function canStartConfiguredModelProviderPlugin(params: {
   ) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSource.plugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSource.plugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSource.plugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  const activationState = resolveEffectivePluginActivationState({
-    id: params.plugin.pluginId,
-    origin: params.plugin.origin,
-    config: params.pluginsConfig,
-    rootConfig: params.config,
-    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
-    activationSource: params.activationSource,
-  });
-  return (
-    activationState.enabled &&
-    (params.plugin.origin === "bundled" || activationState.explicitlyEnabled)
-  );
+  return canStartBundledOrExplicitConfiguredPlugin(params);
 }
 
 function canStartRequiredAgentHarnessPlugin(params: {
@@ -1610,30 +1582,10 @@ function canStartConfiguredWebSearchProviderPlugin(params: {
   ) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSource.plugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSource.plugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSource.plugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  const activationState = resolveEffectivePluginActivationState({
-    id: params.plugin.pluginId,
-    origin: params.plugin.origin,
-    config: params.pluginsConfig,
-    rootConfig: params.config,
-    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
-    activationSource: params.activationSource,
+  return canStartEnabledConfiguredPlugin({
+    ...params,
+    canUseActivationState: (activationState) => activationState.enabled,
   });
-  return activationState.enabled;
 }
 
 function canStartConfiguredRootPlugin(params: {
@@ -1649,18 +1601,12 @@ function canStartConfiguredRootPlugin(params: {
   if (!hasConfiguredActivationPath({ manifest: params.manifest, config: params.config })) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSourcePlugins.enabled) {
-    return false;
-  }
   if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSourcePlugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSourcePlugins.entries[params.plugin.pluginId]?.enabled === false
+    !passesStartupConfigGate({
+      pluginId: params.plugin.pluginId,
+      pluginsConfig: params.pluginsConfig,
+      activationSourcePlugins: params.activationSourcePlugins,
+    })
   ) {
     return false;
   }
@@ -1715,29 +1661,16 @@ function canStartExplicitHookPlugin(params: {
   ) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSourcePlugins.enabled) {
-    return false;
-  }
   if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSourcePlugins.deny.includes(params.plugin.pluginId)
+    !passesStartupConfigGate({
+      pluginId: params.plugin.pluginId,
+      pluginsConfig: params.pluginsConfig,
+      activationSourcePlugins: params.activationSourcePlugins,
+    })
   ) {
     return false;
   }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSourcePlugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  const activationState = resolveEffectivePluginActivationState({
-    id: params.plugin.pluginId,
-    origin: params.plugin.origin,
-    config: params.pluginsConfig,
-    rootConfig: params.config,
-    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
-    activationSource: params.activationSource,
-  });
+  const activationState = resolveStartupActivationState(params);
   return activationState.enabled && (activationState.explicitlyEnabled || hasHookPolicyIntent);
 }
 
@@ -1755,33 +1688,7 @@ function canStartTrustedToolPolicyPlugin(params: {
   if ((params.manifest?.contracts?.trustedToolPolicies?.length ?? 0) === 0) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSource.plugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSource.plugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSource.plugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  const activationState = resolveEffectivePluginActivationState({
-    id: params.plugin.pluginId,
-    origin: params.plugin.origin,
-    config: params.pluginsConfig,
-    rootConfig: params.config,
-    enabledByDefault: isPluginEnabledByDefaultForPlatform(params.plugin, params.platform),
-    activationSource: params.activationSource,
-  });
-  return (
-    activationState.enabled &&
-    (params.plugin.origin === "bundled" || activationState.explicitlyEnabled)
-  );
+  return canStartBundledOrExplicitConfiguredPlugin(params);
 }
 
 function canStartConfiguredChannelPlugin(params: {
@@ -1842,22 +1749,11 @@ function canStartMemorySlotPlugin(params: {
   if (!params.memorySlotStartupPluginIds.has(params.plugin.pluginId)) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSourcePlugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSourcePlugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSourcePlugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  return true;
+  return passesStartupConfigGate({
+    pluginId: params.plugin.pluginId,
+    pluginsConfig: params.pluginsConfig,
+    activationSourcePlugins: params.activationSourcePlugins,
+  });
 }
 
 function canStartStartupDreamingPlugin(params: {
@@ -1869,22 +1765,11 @@ function canStartStartupDreamingPlugin(params: {
   if (!params.startupDreamingPluginIds.has(params.plugin.pluginId)) {
     return false;
   }
-  if (!params.pluginsConfig.enabled || !params.activationSourcePlugins.enabled) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.deny.includes(params.plugin.pluginId) ||
-    params.activationSourcePlugins.deny.includes(params.plugin.pluginId)
-  ) {
-    return false;
-  }
-  if (
-    params.pluginsConfig.entries[params.plugin.pluginId]?.enabled === false ||
-    params.activationSourcePlugins.entries[params.plugin.pluginId]?.enabled === false
-  ) {
-    return false;
-  }
-  return true;
+  return passesStartupConfigGate({
+    pluginId: params.plugin.pluginId,
+    pluginsConfig: params.pluginsConfig,
+    activationSourcePlugins: params.activationSourcePlugins,
+  });
 }
 
 export function resolveChannelPluginIds(params: {
