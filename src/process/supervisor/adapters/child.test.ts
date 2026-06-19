@@ -390,6 +390,18 @@ describe("createChildAdapter", () => {
     expect(spawnArgs.options?.env).toBeUndefined();
   });
 
+  it("resolves npm-installed CLI backend commands to .cmd shims on Windows", async () => {
+    setPlatform("win32");
+
+    await createAdapterHarness({
+      pid: 4444,
+      argv: ["claude", "-p", "hello"],
+    });
+
+    const spawnArgs = firstSpawnWithFallbackParams();
+    expect(spawnArgs.argv?.[0]).toBe("claude.cmd");
+  });
+
   it("wraps Linux child spawns and strips shell-init env", async () => {
     const originalBashEnv = process.env.BASH_ENV;
     const originalEnv = process.env.ENV;
