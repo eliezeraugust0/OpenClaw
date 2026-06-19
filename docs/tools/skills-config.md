@@ -272,9 +272,8 @@ Keys under `entries` match the skill `name` by default. If a skill defines
 (JSON5 allows quoted keys).
 
 <ParamField path="skills.entries.<key>.enabled" type="boolean">
-  `false` disables the skill even when bundled or installed. The `coding-agent`
-  bundled skill is opt-in — set it to `true` and ensure one of `claude`,
-  `codex`, `opencode`, or another supported CLI is installed and authenticated.
+  `false` disables the skill even when bundled or installed. `true` explicitly
+  enables it.
 </ParamField>
 
 <ParamField path="skills.entries.<key>.apiKey" type='string | { source, provider, id }'>
