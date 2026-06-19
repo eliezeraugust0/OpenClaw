@@ -19,6 +19,7 @@ describe("legacy memory slot doctor migration", () => {
 
     expect(scanLegacyMemorySlotConfig(cfg)).toEqual([
       {
+        location: { scope: "root" },
         pathLabel: "plugins.slots.memory",
         legacyValue: "memory-lancedb",
         recallValue: undefined,
@@ -114,11 +115,13 @@ describe("legacy memory slot doctor migration", () => {
       doctorFixCommand: "openclaw doctor --fix",
       hits: [
         {
+          location: { scope: "root" },
           pathLabel: "plugins.slots.memory",
           legacyValue: "memory-lancedb",
           conflict: false,
         },
         {
+          location: { scope: "agent", index: 0 },
           pathLabel: "agents.list.0.plugins.slots.memory",
           legacyValue: "memory-a",
           recallValue: "memory-b",

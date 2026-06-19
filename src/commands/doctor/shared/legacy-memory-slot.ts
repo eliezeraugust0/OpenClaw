@@ -3,6 +3,7 @@ import type { OpenClawConfig } from "../../../config/types.openclaw.js";
 import { asObjectRecord } from "./object.js";
 
 export type LegacyMemorySlotHit = {
+  location: { scope: "root" } | { scope: "agent"; index: number };
   pathLabel: string;
   legacyValue: string;
   recallValue?: string;
@@ -22,6 +23,7 @@ function normalizeSlotText(value: unknown): string | undefined {
 }
 
 function collectSlotHit(params: {
+  location: LegacyMemorySlotHit["location"];
   slots: Record<string, unknown>;
   pathLabel: string;
 }): LegacyMemorySlotHit | undefined {
@@ -31,6 +33,7 @@ function collectSlotHit(params: {
   const legacyValue = normalizeSlotText(params.slots.memory);
   if (!legacyValue) {
     return {
+      location: params.location,
       pathLabel: `${params.pathLabel}.memory`,
       legacyValue: "",
       conflict: false,
@@ -40,6 +43,7 @@ function collectSlotHit(params: {
     ? normalizeSlotText(params.slots["memory.recall"])
     : undefined;
   return {
+    location: params.location,
     pathLabel: `${params.pathLabel}.memory`,
     legacyValue,
     recallValue,
@@ -52,6 +56,7 @@ export function scanLegacyMemorySlotConfig(cfg: OpenClawConfig): LegacyMemorySlo
   const globalSlots = asObjectRecord(cfg.plugins?.slots);
   if (globalSlots) {
     const hit = collectSlotHit({
+      location: { scope: "root" },
       slots: globalSlots,
       pathLabel: "plugins.slots",
     });
@@ -69,6 +74,7 @@ export function scanLegacyMemorySlotConfig(cfg: OpenClawConfig): LegacyMemorySlo
       continue;
     }
     const hit = collectSlotHit({
+      location: { scope: "agent", index },
       slots,
       pathLabel: `agents.list.${index}.plugins.slots`,
     });
@@ -171,19 +177,12 @@ export function maybeRepairLegacyMemorySlotConfig(cfg: OpenClawConfig): {
     }
   };
 
-  const globalHit = hits.find((hit) => hit.pathLabel === "plugins.slots.memory");
-  if (globalHit) {
-    applyHit(globalHit, asObjectRecord(next.plugins?.slots));
-  }
-
-  const agents = Array.isArray(next.agents?.list) ? next.agents.list : [];
-  for (const [index, agent] of agents.entries()) {
-    const hit = hits.find(
-      (candidate) => candidate.pathLabel === `agents.list.${index}.plugins.slots.memory`,
-    );
-    if (!hit) {
+  for (const hit of hits) {
+    if (hit.location.scope === "root") {
+      applyHit(hit, asObjectRecord(next.plugins?.slots));
       continue;
     }
+    const agent = next.agents?.list?.[hit.location.index];
     const agentRecord = asObjectRecord(agent);
     const plugins = asObjectRecord(agentRecord?.plugins);
     applyHit(hit, asObjectRecord(plugins?.slots));

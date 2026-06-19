@@ -362,6 +362,7 @@ restart after changing native plugin config.
 - Enabled Claude bundle plugins can also contribute embedded OpenClaw defaults from `settings.json`; OpenClaw applies those as sanitized agent settings, not as raw OpenClaw config patches.
 - `plugins.slots["memory.recall"]`: pick the active factual memory recall plugin id, or `"none"` to disable recall. The legacy `plugins.slots.memory` selector is deprecated; run `openclaw doctor --fix` to migrate it when possible.
 - `plugins.slots["memory.compaction"]`, `plugins.slots["memory.capture"]`, `plugins.slots["memory.dreaming"]`, and `plugins.slots["memory.userModel"]`: optional role-specific memory plugin slots for memory-aware compaction, capture hooks, dreaming/consolidation, and user modeling.
+- `agents.list[].plugins.slots`: optional per-agent overrides for the same memory role slots.
 - `plugins.slots.contextEngine`: pick the active context engine plugin id; defaults to `"legacy"` unless you install and select another engine.
 
 See [Plugins](/tools/plugin).
