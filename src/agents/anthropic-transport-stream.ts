@@ -59,7 +59,7 @@ import {
   sanitizeTransportPayloadText,
 } from "./transport-stream-shared.js";
 
-const CLAUDE_CODE_VERSION = "2.1.75";
+import { CLAUDE_CODE_VERSION } from "../llm/utils/claude-code-version.js";
 const CLAUDE_CODE_TOOLS = [
   "Read",
   "Write",
