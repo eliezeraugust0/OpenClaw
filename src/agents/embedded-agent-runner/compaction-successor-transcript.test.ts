@@ -126,7 +126,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     const openSpy = vi.spyOn(SessionManager, "open").mockImplementation(() => {
       throw new Error("SessionManager.open should not be used for file rotation");
     });
-    const result = await rotateTranscriptFileAfterCompaction({
+      const result = await rotateTranscriptFileAfterCompaction({
       sessionFile,
       now: () => new Date("2026-04-27T12:00:00.000Z"),
     });
@@ -163,6 +163,11 @@ describe("rotateTranscriptAfterCompaction", () => {
         role: "compactionSummary",
         summary: "Summary of old user and old assistant.",
         tokensBefore: 5000,
+      },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "old assistant" }],
+        timestamp: 2,
       },
       { role: "user", content: "kept user", timestamp: 3 },
       {
@@ -216,6 +221,7 @@ describe("rotateTranscriptAfterCompaction", () => {
     const contextText = JSON.stringify(context.messages);
     expect(contextText).toContain("Summary of old user and old assistant.");
     expect(contextText).toContain("kept user");
+    expect(contextText).toContain("old assistant");
     expect(contextText).toContain("post assistant");
     expect(
       context.messages.some((message) => message.role === "user" && message.content === "old user"),
@@ -505,6 +511,53 @@ describe("rotateTranscriptAfterCompaction", () => {
     expect(activeContextText).toContain("Summary of active work.");
     expect(activeContextText).toContain("next active");
     expect(activeContextText).not.toContain("inactive branch");
+  });
+});
+
+
+describe("rotateTranscriptAfterCompaction — assistant boundary preservation", () => {
+  it("preserves the last assistant message before firstKeptEntryId", async () => {
+    const dir = await createTmpDir();
+    const manager = SessionManager.create(dir, dir);
+
+    // Fixture: user-assistant pair, then non-context entries, then surviving user
+    // The assistant reply before firstKeptEntryId MUST survive in successor.
+    const oldUserId = manager.appendMessage({ role: "user", content: "summarized question", timestamp: 1 });
+    manager.appendMessage(makeAssistant("summarized answer", 2));
+    manager.appendModelChange("openai", "gpt-5.2");
+    manager.appendThinkingLevelChange("high");
+    manager.appendCustomEntry("test-extension", {});
+    const firstKeptId = manager.appendMessage({ role: "user", content: "surviving question", timestamp: 3 });
+    manager.appendMessage(makeAssistant("surviving answer", 4));
+    manager.appendCompaction("Summary of old work.", firstKeptId, 5000);
+    manager.appendMessage({ role: "user", content: "post question", timestamp: 5 });
+    manager.appendMessage(makeAssistant("post answer", 6));
+
+    const sessionFile = requireString(manager.getSessionFile(), "source session file");
+    const result = await rotateTranscriptAfterCompaction({
+      sessionManager: manager,
+      sessionFile,
+      now: () => new Date("2026-06-19T00:00:00.000Z"),
+    });
+
+    expect(result.rotated).toBe(true);
+    const successor = SessionManager.open(
+      requireString(result.sessionFile, "successor session file"),
+    );
+
+    // The last assistant before firstKeptEntryId must be in the successor transcript
+    const contextText = JSON.stringify(successor.buildSessionContext().messages);
+    expect(contextText).toContain("summarized answer");
+    expect(contextText).toContain("surviving question");
+    expect(contextText).toContain("surviving answer");
+    expect(contextText).toContain("post answer");
+
+    // The summarized user message must NOT be present
+    expect(contextText).not.toContain("summarized question");
+
+    // Non-context entries before firstKeptEntryId should not block discovery
+    const modelEntries = successor.getEntries().filter(e => e.type === "model_change");
+    expect(modelEntries).toHaveLength(1);
   });
 });
 
