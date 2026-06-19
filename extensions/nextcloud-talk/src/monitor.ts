@@ -185,9 +185,11 @@ function decodeWebhookCreateMessage(params: {
   | { kind: "ignore" }
   | { kind: "invalid" } {
   const payload = parseWebhookPayload(params.body);
+  // FIX #81566: Non-message Talk events (system notifications, calls,
+  // file shares) may not match the strict message schema. Silently
+  // ignore them instead of returning 400 "Invalid payload format".
   if (!payload) {
-    writeWebhookError(params.res, 400, WEBHOOK_ERRORS.invalidPayloadFormat);
-    return { kind: "invalid" };
+    return { kind: "ignore" };
   }
   if (payload.type !== "Create") {
     return { kind: "ignore" };
