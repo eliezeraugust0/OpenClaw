@@ -980,7 +980,7 @@ export async function readBoundedResponseText(response, byteLimit, timeoutPromis
   const contentLength = response.headers?.get?.("content-length");
   if (contentLength && /^\d+$/u.test(contentLength)) {
     const parsedContentLength = Number(contentLength);
-    if (Number.isSafeInteger(parsedContentLength) && parsedContentLength > resolvedByteLimit) {
+    if (!Number.isSafeInteger(parsedContentLength) || parsedContentLength > resolvedByteLimit) {
       await response.body?.cancel?.().catch(() => undefined);
       throw createFetchBodyTooLargeError(resolvedByteLimit);
     }
@@ -1882,13 +1882,21 @@ async function samplePosixProcessTree(pid, run, commandLineNeedles) {
     const gatewayTitleMatches = descendants.filter((row) =>
       row.command.toLowerCase().includes("openclaw-gateway"),
     );
-    const selected = selectPeakRssProcess(
+    let selected = selectPeakRssProcess(
       commandMatches.length > 0
         ? commandMatches
         : gatewayTitleMatches.length > 0
           ? gatewayTitleMatches
           : descendants,
     );
+    if (!selected) {
+      const root = rootTreeRows.find((row) => row.processId === safePid);
+      const rootCommand = root?.command.toLowerCase() ?? "";
+      const rootMatches =
+        commandLineNeedles.every((needle) => rootCommand.includes(needle.toLowerCase())) ||
+        rootCommand.includes("openclaw-gateway");
+      selected = root && rootMatches ? root : null;
+    }
     if (!selected) {
       return null;
     }
