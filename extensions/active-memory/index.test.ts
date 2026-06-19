@@ -4502,6 +4502,7 @@ describe("active-memory plugin", () => {
     api.pluginConfig = {
       agents: ["main"],
       timeoutMs: CONFIGURED_TIMEOUT_MS,
+      toolsAllow: ["memory_search"],
       logging: true,
     };
     plugin.register(api as unknown as OpenClawPluginApi);
