@@ -1696,27 +1696,6 @@ describe("kitchen-sink RPC process sampling", () => {
     });
   });
 
-  it("samples direct POSIX gateway RSS without descendants", async () => {
-    const sample = await sampleProcess(4321, {
-      platform: "linux",
-      runCommand: async (command: string, args: string[]) => {
-        expect(command).toBe("ps");
-        expect(args).toEqual(["-ww", "-axo", "pid=,ppid=,rss=,pcpu=,command="]);
-        return {
-          stdout: " 4321     1  262144  12.5 node dist/index.js gateway --port 19080",
-          stderr: "",
-        };
-      },
-    });
-
-    expect(sample).toEqual({
-      aggregateRssMiB: 256,
-      cpuPercent: 12.5,
-      processId: 4321,
-      rssMiB: 256,
-    });
-  });
-
   it("does not truncate malformed POSIX CPU samples", async () => {
     const sample = await sampleProcess(4321, {
       platform: "linux",
@@ -1756,6 +1735,25 @@ describe("kitchen-sink RPC process sampling", () => {
       aggregateRssMiB: 288,
       cpuPercent: 12.5,
       processId: 4322,
+      rssMiB: 256,
+    });
+  });
+
+  it("samples the POSIX gateway root when command-line needles match", async () => {
+    const sample = await sampleProcess(4321, {
+      platform: "darwin",
+      posixCommandLineNeedles: ["gateway", "--port", "19080"],
+      runCommand: async () => ({
+        stdout:
+          " 4321     1  262144  12.5 node dist/index.js gateway --port 19080 --bind loopback\n",
+        stderr: "",
+      }),
+    });
+
+    expect(sample).toEqual({
+      aggregateRssMiB: 256,
+      cpuPercent: 12.5,
+      processId: 4321,
       rssMiB: 256,
     });
   });
@@ -1925,10 +1923,10 @@ describe("kitchen-sink RPC process sampling", () => {
     expect(response.text).not.toHaveBeenCalled();
   });
 
-  it("rejects unsafe declared HTTP probe response sizes before reading", async () => {
+  it("rejects unsafe decimal HTTP content lengths before reading", async () => {
     const response = {
       headers: new Headers({
-        "content-length": "9007199254740993",
+        "content-length": "9007199254740992",
       }),
       text: vi.fn(async () => "not read"),
     };

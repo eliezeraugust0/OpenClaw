@@ -1873,30 +1873,26 @@ async function samplePosixProcessTree(pid, run, commandLineNeedles) {
     if (hasMalformedProcessTreeRows(malformedRows, rootTreeRows)) {
       return null;
     }
+    const rootRow = rootTreeRows.find((row) => row.processId === safePid) ?? null;
     const descendants = rootTreeRows.filter((row) => row.processId !== safePid);
-    const commandMatches = descendants.filter((row) =>
+    const matchesCommandNeedles = (row) =>
       commandLineNeedles.every((needle) =>
         row.command.toLowerCase().includes(needle.toLowerCase()),
-      ),
-    );
+      );
+    const commandMatches = descendants.filter(matchesCommandNeedles);
+    const rootCommandMatches = rootRow && matchesCommandNeedles(rootRow) ? [rootRow] : [];
     const gatewayTitleMatches = descendants.filter((row) =>
       row.command.toLowerCase().includes("openclaw-gateway"),
     );
-    let selected = selectPeakRssProcess(
+    const selected = selectPeakRssProcess(
       commandMatches.length > 0
         ? commandMatches
         : gatewayTitleMatches.length > 0
           ? gatewayTitleMatches
-          : descendants,
+          : descendants.length > 0
+            ? descendants
+            : rootCommandMatches,
     );
-    if (!selected) {
-      const root = rootTreeRows.find((row) => row.processId === safePid);
-      const rootCommand = root?.command.toLowerCase() ?? "";
-      const rootMatches =
-        commandLineNeedles.every((needle) => rootCommand.includes(needle.toLowerCase())) ||
-        rootCommand.includes("openclaw-gateway");
-      selected = root && rootMatches ? root : null;
-    }
     if (!selected) {
       return null;
     }
