@@ -719,11 +719,18 @@ export async function addCronJob(state: CronState): Promise<boolean> {
       return;
     }
 
-    const schedule = buildCronSchedule(form);
     const editingJob = state.cronEditingJobId
       ? state.cronJobs.find((job) => job.id === state.cronEditingJobId)
       : undefined;
     const editingPayload = editingJob ? getCronJobPayload(editingJob) : null;
+    // Preserve a schedule kind the form can't represent (e.g. on-exit) instead of
+    // rebuilding it from the at/every/cron fields. Omitting schedule from the update
+    // patch keeps the stored on-exit schedule intact (mirrors preserveLockedPayload).
+    const preserveSchedule = Boolean(
+      state.cronEditingJobId &&
+      (editingJob?.schedule as { kind?: string } | undefined)?.kind === "on-exit",
+    );
+    const schedule = preserveSchedule ? undefined : buildCronSchedule(form);
     const preserveLockedPayload = Boolean(
       state.cronEditingJobId && form.payloadLocked && editingPayload?.kind === "command",
     );
@@ -774,12 +781,14 @@ export async function addCronJob(state: CronState): Promise<boolean> {
       sessionKey,
       enabled: form.enabled,
       deleteAfterRun: form.deleteAfterRun,
-      schedule,
       sessionTarget: form.sessionTarget,
       wakeMode: form.wakeMode,
       delivery,
       failureAlert,
     };
+    if (schedule) {
+      job.schedule = schedule;
+    }
     if (payload) {
       job.payload = payload;
     }
