@@ -1,25 +1,33 @@
 // Resolves the installed Claude Code CLI version for OAuth user-agent headers.
+//
 // The user-agent header that ships on every Anthropic OAuth request is
 // `claude-cli/<version>`, where `<version>` MUST match the installed
-// @anthropic-ai/claude-code package — never an unscoped `claude` package.
-// A stale version here causes Anthropic OAuth to reject the bearer request,
-// breaking Claude subscription-backed gateway and agent runs.
+// @anthropic-ai/claude-code package. A stale version here causes Anthropic
+// OAuth to reject the bearer request, breaking Claude subscription-backed
+// gateway and agent runs.
 //
-// Evaluated once at module load — never called on the request path.
+// Resolution contract:
+// - The active resolver is called once per `resolveClaudeCodeVersion()` call.
+// - The result MUST be a non-empty string that begins with a digit (semver-ish).
+//   Any other result (null, undefined, empty, non-digit-leading, throw) is
+//   treated as a configuration error and surfaced as an exception.
+// - This module never silently falls back to a stale version. A stale fallback
+//   is the exact failure mode #94716 reports; re-emitting the rejected value
+//   would preserve the production auth failure.
+//
+// The resolver is injectable via `__setClaudeCodeVersionResolver` so tests
+// can run without depending on the host's global Node module graph. The
+// default resolver reads `@anthropic-ai/claude-code/package.json` at call
+// time — there is no module-load caching, so a re-resolution after package
+// upgrade returns the new version without restarting the runtime.
+
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
-// Last-known-good fallback. The official @anthropic-ai/claude-code package is
-// the source of truth; this constant is only used when that package cannot be
-// resolved via the runtime's module graph (e.g. minimal dev install without
-// the claude CLI). Update alongside upstream version bumps if the fallback
-// becomes the de-facto source. Exported so tests can assert fallback behavior
-// without re-deriving the constant.
-export const CLAUDE_CODE_VERSION_FALLBACK = "2.1.75";
-
-// Resolver type. Returns the resolved version, or `null` if the package
-// could not be read. Injectable so tests can run without depending on the
-// global Node module graph.
+// Resolver type. Returns the resolved version, or `null` to signal "not
+// resolvable from this source". Throws to signal a hard resolver failure
+// (e.g. I/O error, malformed package.json). Both null and throw are
+// treated as configuration errors by `resolveClaudeCodeVersion()`.
 export type ClaudeCodeVersionResolver = () => string | null;
 
 // Default resolver: walks the Node.js module resolution tree from the
@@ -28,23 +36,17 @@ export type ClaudeCodeVersionResolver = () => string | null;
 // to an unofficial npm package, which would feed a non-Anthropic-controlled
 // version into an OAuth identity header.
 export const defaultClaudeCodeVersionResolver: ClaudeCodeVersionResolver = () => {
-  try {
-    const require = createRequire(import.meta.url);
-    const pkgPath = require.resolve("@anthropic-ai/claude-code/package.json");
-    const raw = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
-    if (typeof raw.version === "string" && /^\d/.test(raw.version)) {
-      return raw.version;
-    }
-  } catch {
-    // @anthropic-ai/claude-code not reachable via module resolution — fall
-    // back to the last-known-good constant below.
+  const require = createRequire(import.meta.url);
+  const pkgPath = require.resolve("@anthropic-ai/claude-code/package.json");
+  const raw = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
+  if (typeof raw.version !== "string") {
+    throw new Error(
+      `@anthropic-ai/claude-code/package.json has no "version" field at ${pkgPath}`,
+    );
   }
-  return null;
+  return raw.version;
 };
 
-// Bound at module load time so the version is fixed for the lifetime of the
-// runtime (no per-request resolution cost). Tests can swap the resolver via
-// `__setClaudeCodeVersionResolver` before importing the constant.
 let resolver: ClaudeCodeVersionResolver = defaultClaudeCodeVersionResolver;
 
 export function __setClaudeCodeVersionResolver(next: ClaudeCodeVersionResolver): void {
@@ -55,14 +57,45 @@ export function __resetClaudeCodeVersionResolver(): void {
   resolver = defaultClaudeCodeVersionResolver;
 }
 
+// Returns the validated Claude Code version. Calls the active resolver,
+// guards against throws, and validates the result is a digit-leading
+// non-empty string. Any failure surfaces as an exception with the exact
+// cause — never a stale fallback.
+//
+// Per #94716 review (ClawSweeper P1, 2026-06-19): a silent fallback to
+// the rejected `2.1.75` value preserves the production auth failure.
+// The runtime must surface the configuration error instead.
 export function resolveClaudeCodeVersion(): string {
-  return resolver() ?? CLAUDE_CODE_VERSION_FALLBACK;
+  let result: string | null;
+  try {
+    result = resolver();
+  } catch (cause) {
+    throw new Error(
+      "Failed to resolve Claude Code version via the active resolver. " +
+        "Install @anthropic-ai/claude-code or configure a custom resolver.",
+      { cause },
+    );
+  }
+  if (typeof result !== "string" || result.length === 0 || !/^\d/.test(result)) {
+    throw new Error(
+      `Claude Code version resolver returned an invalid value: ${JSON.stringify(result)}. ` +
+        "Expected a digit-leading non-empty semver-ish string.",
+    );
+  }
+  return result;
 }
 
-export const CLAUDE_CODE_VERSION = resolveClaudeCodeVersion();
-
-// Diagnostic accessor for the OAuth header value. Kept as a function so the
-// resolved version is observable from tests without re-importing the constant.
+// Diagnostic accessor for the OAuth header value. Computed from the active
+// resolver (not a frozen module-load constant), so a test that swaps the
+// resolver before calling this function sees the new header.
 export function claudeCodeUserAgent(): string {
-  return `claude-cli/${CLAUDE_CODE_VERSION}`;
+  return `claude-cli/${resolveClaudeCodeVersion()}`;
 }
+
+// Back-compat constant. Computed at module-load time from the default
+// resolver. Production code should prefer `claudeCodeUserAgent()` so a
+// re-resolution after a package upgrade takes effect without a runtime
+// restart. This constant is preserved for the two existing call sites
+// (`src/llm/providers/anthropic.ts` and `src/agents/anthropic-transport-stream.ts`)
+// and for any consumer that reads it once at module load.
+export const CLAUDE_CODE_VERSION = resolveClaudeCodeVersion();

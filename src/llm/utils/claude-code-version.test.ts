@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  CLAUDE_CODE_VERSION_FALLBACK,
   __resetClaudeCodeVersionResolver,
   __setClaudeCodeVersionResolver,
   claudeCodeUserAgent,
@@ -12,49 +11,65 @@ describe("claude-code-version resolver", () => {
     __resetClaudeCodeVersionResolver();
   });
 
-  it("exposes a non-empty fallback constant", () => {
-    expect(CLAUDE_CODE_VERSION_FALLBACK).toMatch(/^\d+\.\d+/);
+  it("returns the resolved version from the injected resolver", () => {
+    __setClaudeCodeVersionResolver(() => "2.1.177");
+    expect(resolveClaudeCodeVersion()).toBe("2.1.177");
   });
 
-  it("returns the injected resolver value when one is set", () => {
-    __setClaudeCodeVersionResolver(() => "9.9.9-test");
-    expect(resolveClaudeCodeVersion()).toBe("9.9.9-test");
-  });
-
-  it("falls back to the stale constant when the injected resolver returns null", () => {
+  it("throws when the resolver returns null", () => {
     __setClaudeCodeVersionResolver(() => null);
-    expect(resolveClaudeCodeVersion()).toBe(CLAUDE_CODE_VERSION_FALLBACK);
+    expect(() => resolveClaudeCodeVersion()).toThrow(/invalid value.*null/);
   });
 
-  it("falls back to the stale constant when the injected resolver throws", () => {
+  it("throws when the resolver returns an empty string", () => {
+    __setClaudeCodeVersionResolver(() => "");
+    expect(() => resolveClaudeCodeVersion()).toThrow(/invalid value/);
+  });
+
+  it("throws when the resolver returns a non-digit-leading string", () => {
+    __setClaudeCodeVersionResolver(() => "not-a-version");
+    expect(() => resolveClaudeCodeVersion()).toThrow(/invalid value/);
+  });
+
+  it("throws when the resolver returns a non-string value", () => {
+    __setClaudeCodeVersionResolver(() => 123 as unknown as string);
+    expect(() => resolveClaudeCodeVersion()).toThrow(/invalid value/);
+  });
+
+  it("throws when the resolver throws, surfacing the cause", () => {
     __setClaudeCodeVersionResolver(() => {
       throw new Error("simulated module-resolution failure");
     });
-    expect(resolveClaudeCodeVersion()).toBe(CLAUDE_CODE_VERSION_FALLBACK);
+    expect(() => resolveClaudeCodeVersion()).toThrow(/Failed to resolve Claude Code version/);
   });
 
-  it("falls back when the injected resolver returns a non-digit-leading string", () => {
-    // The default resolver validates that the version begins with a digit.
-    // Non-digit-leading values fall through to the fallback constant.
-    __setClaudeCodeVersionResolver(() => "not-a-version");
-    expect(resolveClaudeCodeVersion()).toBe(CLAUDE_CODE_VERSION_FALLBACK);
-  });
-
-  it("accepts any string starting with a digit from the resolver", () => {
+  it("accepts any digit-leading string from the resolver", () => {
     __setClaudeCodeVersionResolver(() => "v2.0.0-beta");
     expect(resolveClaudeCodeVersion()).toBe("v2.0.0-beta");
   });
 
-  it("emits the user-agent header that ships on every Anthropic OAuth request", () => {
+  it("emits the user-agent header from the active resolver, not a frozen constant", () => {
+    // Regression for ClawSweeper P2 #94719 review (2026-06-19):
+    // `claudeCodeUserAgent()` MUST read the active resolver so tests that
+    // swap the resolver see the new header. A module-load frozen constant
+    // would silently disagree with the resolver.
     __setClaudeCodeVersionResolver(() => "2.1.177");
     expect(claudeCodeUserAgent()).toBe("claude-cli/2.1.177");
+    __setClaudeCodeVersionResolver(() => "9.9.9-test");
+    expect(claudeCodeUserAgent()).toBe("claude-cli/9.9.9-test");
   });
 
-  it("does not emit the stale-fallback header when a non-fallback resolver is active", () => {
-    // Regression test for issue #94716. Pins the contract that the OAuth
-    // user-agent header MUST NOT be the rejected `claude-cli/<fallback>`
-    // value when the resolver returns a real version.
-    __setClaudeCodeVersionResolver(() => "2.1.177");
-    expect(claudeCodeUserAgent()).not.toBe(`claude-cli/${CLAUDE_CODE_VERSION_FALLBACK}`);
+  it("does not emit a stale fallback under any failure mode (regression for #94716)", () => {
+    // ClawSweeper P1 #94719 review (2026-06-19): the resolver MUST NEVER
+    // fall back to a stale `2.1.75`-class version, because that is the
+    // exact value Anthropic rejects. The runtime must surface the
+    // configuration error instead of preserving the production auth
+    // failure.
+    __setClaudeCodeVersionResolver(() => null);
+    expect(() => claudeCodeUserAgent()).toThrow();
+    __setClaudeCodeVersionResolver(() => {
+      throw new Error("resolution failed");
+    });
+    expect(() => claudeCodeUserAgent()).toThrow();
   });
 });
