@@ -33,6 +33,30 @@ function makeQaSuiteTestLabHandle(): QaLabServerHandle {
   };
 }
 
+async function createFakeCrablineCli() {
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "qa-fake-crabline-"));
+  const cliPath = path.join(outputDir, "fake-crabline.mjs");
+  await fs.writeFile(
+    cliPath,
+    `#!/usr/bin/env node
+const command = process.argv.at(-1);
+if (command === "providers") {
+  process.stdout.write(JSON.stringify({
+    configured: [{ adapter: "telegram", platform: "telegram" }],
+    support: [{ platform: "telegram", status: "ready" }]
+  }));
+} else if (command === "doctor") {
+  process.stdout.write(JSON.stringify({ findings: [], ok: true }));
+} else {
+  process.stderr.write("unexpected command " + command);
+  process.exit(1);
+}
+`,
+    "utf8",
+  );
+  return { cliPath, outputDir };
+}
+
 describe("qa suite", () => {
   it("rejects unsupported transport ids before starting the lab", async () => {
     const startLab = vi.fn();
@@ -269,6 +293,74 @@ describe("qa suite", () => {
       expect(summary.evidence).toBeUndefined();
     } finally {
       await fs.rm(outputDir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes Crabline channel-driver smoke artifacts when selected", async () => {
+    const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), "qa-suite-crabline-"));
+    const fakeCrabline = await createFakeCrablineCli();
+    const originalCrablineBin = process.env.OPENCLAW_QA_CRABLINE_BIN;
+    process.env.OPENCLAW_QA_CRABLINE_BIN = fakeCrabline.cliPath;
+    try {
+      const artifacts = await qaSuiteProgressTesting.writeQaSuiteArtifacts({
+        outputDir,
+        startedAt: new Date("2026-04-11T00:00:00.000Z"),
+        finishedAt: new Date("2026-04-11T00:01:00.000Z"),
+        scenarios: [{ name: "Telegram DM", status: "pass", steps: [] }],
+        scenarioDefinitions: [
+          {
+            ...makeQaSuiteTestScenario("telegram-dm", {
+              surface: "channel",
+            }),
+            coverage: {
+              primary: ["channels.dm"],
+            },
+          },
+        ],
+        transport: {
+          id: "qa-channel",
+          createReportNotes: () => [],
+        } as unknown as QaTransportAdapter,
+        providerMode: "mock-openai",
+        primaryModel: "mock-openai/gpt-5.5",
+        alternateModel: "mock-openai/gpt-5.5-alt",
+        fastMode: true,
+        concurrency: 1,
+        channelDriverSelection: {
+          capabilityMatrixPath: "crabline-channel-capability-matrix.json",
+          channel: "telegram",
+          channelDriver: "crabline",
+          smokeArtifactPath: "crabline-channel-smoke.json",
+        },
+      });
+
+      const matrix = JSON.parse(
+        await fs.readFile(path.join(outputDir, "crabline-channel-capability-matrix.json"), "utf8"),
+      ) as {
+        report?: { result?: { configured?: Array<{ adapter?: string; platform?: string }> } };
+      };
+      expect(matrix.report?.result?.configured).toEqual([
+        expect.objectContaining({ adapter: "telegram", platform: "telegram" }),
+      ]);
+      const smoke = JSON.parse(
+        await fs.readFile(path.join(outputDir, "crabline-channel-smoke.json"), "utf8"),
+      ) as { smoke?: { result?: { findings?: string[]; ok?: boolean } } };
+      expect(smoke.smoke?.result).toMatchObject({ findings: [], ok: true });
+      const evidence = JSON.parse(await fs.readFile(artifacts.evidencePath, "utf8")) as {
+        entries?: Array<{ execution?: { channel?: { driver?: string; id?: string } } }>;
+      };
+      expect(evidence.entries?.[0]?.execution?.channel).toMatchObject({
+        driver: "crabline",
+        id: "telegram",
+      });
+    } finally {
+      if (originalCrablineBin === undefined) {
+        delete process.env.OPENCLAW_QA_CRABLINE_BIN;
+      } else {
+        process.env.OPENCLAW_QA_CRABLINE_BIN = originalCrablineBin;
+      }
+      await fs.rm(outputDir, { recursive: true, force: true });
+      await fs.rm(fakeCrabline.outputDir, { recursive: true, force: true });
     }
   });
 

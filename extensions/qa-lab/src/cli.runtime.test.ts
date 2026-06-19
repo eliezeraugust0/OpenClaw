@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+  execFileMock,
   runQaManualLane,
   runQaFlowSuiteFromRuntime,
   runQaSuite,
@@ -18,6 +19,7 @@ const {
   runQaDockerUp,
   defaultQaRuntimeModelForMode,
 } = vi.hoisted(() => ({
+  execFileMock: vi.fn(),
   runQaManualLane: vi.fn(),
   runQaFlowSuiteFromRuntime: vi.fn(),
   runQaSuite: vi.fn(),
@@ -32,6 +34,14 @@ const {
   defaultQaRuntimeModelForMode:
     vi.fn<(mode: string, options?: { alternate?: boolean }) => string>(),
 }));
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...actual,
+    execFile: execFileMock,
+  };
+});
 
 vi.mock("./manual-lane.runtime.js", () => ({
   runQaManualLane,
@@ -227,6 +237,20 @@ describe("qa cli runtime", () => {
     writeQaDockerHarnessFiles.mockReset();
     buildQaDockerHarnessImage.mockReset();
     runQaDockerUp.mockReset();
+    execFileMock.mockReset();
+    execFileMock.mockImplementation((file, args: string[], _options, callback) => {
+      if (file === "crabline" && args.includes("providers")) {
+        callback(null, {
+          stdout: JSON.stringify({
+            support: [{ platform: "telegram", status: "ready" }],
+          }),
+          stderr: "",
+        });
+        return {};
+      }
+      callback(null, { stdout: "", stderr: "" });
+      return {};
+    });
     defaultQaRuntimeModelForMode.mockImplementation(
       (mode: string, options?: { alternate?: boolean }) =>
         defaultQaProviderModelForMode(mode as QaProviderModeInput, options),
@@ -340,6 +364,8 @@ describe("qa cli runtime", () => {
       repoRoot: process.cwd(),
       outputDir: path.join(process.cwd(), ".artifacts", "qa-e2e", "scenario-test"),
       transportId: "qa-channel",
+      channelDriver: undefined,
+      channelDriverSelection: undefined,
       primaryModel: "mock-openai/gpt-5.5",
       alternateModel: undefined,
       fastMode: undefined,
@@ -431,6 +457,7 @@ describe("qa cli runtime", () => {
         profile: "smoke-ci",
         surface: "agent-runtime-and-provider-execution",
         category: "agent-runtime-and-provider-execution.agent-turn-execution",
+        scenarioIds: ["dm-chat-baseline"],
         transportId: "qa-channel",
         fastMode: true,
         concurrency: 2,
@@ -442,12 +469,16 @@ describe("qa cli runtime", () => {
         repoRoot: path.resolve("/tmp/openclaw-repo"),
         outputDir: path.resolve("/tmp/openclaw-repo", ".artifacts/qa-e2e/smoke-ci"),
         transportId: "qa-channel",
+        channelDriver: "crabline",
         providerMode: "mock-openai",
         fastMode: true,
         concurrency: 2,
       });
-      expect(suiteArgs.scenarioIds).toEqual(expect.arrayContaining(["dm-chat-baseline"]));
-      expect(suiteArgs.scenarioIds).not.toContain("thinking-slash-model-remap");
+      expect(suiteArgs.channelDriverSelection).toMatchObject({
+        channel: "telegram",
+        channelDriver: "crabline",
+      });
+      expect(suiteArgs.scenarioIds).toEqual(["dm-chat-baseline"]);
       expect(process.env.OPENCLAW_QA_PROFILE).toBe("release");
       const evidence = JSON.parse(await fs.readFile(suiteEvidencePath, "utf8")) as {
         evidenceMode?: unknown;
@@ -493,6 +524,119 @@ describe("qa cli runtime", () => {
     }
   });
 
+  it("runs live profile channels through live lane evidence", async () => {
+    const repoRoot = await fs.mkdtemp(path.join(os.tmpdir(), "qa-live-profile-repo-"));
+    const outputDir = ".artifacts/qa-e2e/live-profile";
+    const resolvedOutputDir = path.join(repoRoot, outputDir);
+    execFileMock.mockImplementation((_file, args: string[], _options, callback) => {
+      const channel = args[2];
+      const repoRootIndex = args.indexOf("--repo-root");
+      const laneRepoRoot = args[repoRootIndex + 1];
+      const outputDirIndex = args.indexOf("--output-dir");
+      const laneOutputArg = args[outputDirIndex + 1];
+      const laneOutputDir = path.resolve(laneRepoRoot, laneOutputArg);
+      fs.mkdir(laneOutputDir, { recursive: true })
+        .then(() =>
+          fs.writeFile(
+            path.join(laneOutputDir, QA_EVIDENCE_FILENAME),
+            JSON.stringify(
+              makeQaEvidence([
+                {
+                  test: {
+                    kind: "live-transport-check",
+                    id: `${channel}-live-smoke`,
+                    title: `${channel} live smoke`,
+                  },
+                  coverage: [
+                    {
+                      id: `channels.${channel}.live`,
+                      role: "live-transport",
+                    },
+                  ],
+                  execution: {
+                    runner: "host",
+                    environment: {
+                      ref: null,
+                      os: process.platform,
+                      nodeVersion: process.version,
+                    },
+                    provider: {
+                      id: "openai",
+                      live: false,
+                      model: {
+                        name: "gpt-5.5",
+                        ref: "mock-openai/gpt-5.5",
+                      },
+                      fixture: "mock-openai",
+                    },
+                    channel: {
+                      id: channel,
+                      live: true,
+                      driver: "native",
+                    },
+                    packageSource: {
+                      kind: "source-checkout",
+                    },
+                    artifacts: [
+                      {
+                        kind: "report",
+                        path: "report.md",
+                        source: "live-transport",
+                      },
+                    ],
+                  },
+                  result: {
+                    status: "pass",
+                  },
+                },
+              ]),
+            ),
+            "utf8",
+          ),
+        )
+        .then(
+          () => callback(null, { stdout: "", stderr: "" }),
+          (error) => callback(error),
+        );
+      return {};
+    });
+
+    try {
+      await runQaProfileCommand({
+        repoRoot,
+        outputDir,
+        profile: "release",
+        surface: "agent-runtime-and-provider-execution",
+        category: "agent-runtime-and-provider-execution.agent-turn-execution",
+        providerMode: "mock-openai",
+      });
+
+      expect(runQaSuite).not.toHaveBeenCalled();
+      expect(execFileMock).toHaveBeenCalledTimes(5);
+      const channels = execFileMock.mock.calls.map(([, args]) => (args as string[])[2]);
+      expect(channels).toEqual(["discord", "matrix", "slack", "telegram", "whatsapp"]);
+      const evidencePath = path.join(resolvedOutputDir, QA_EVIDENCE_FILENAME);
+      const evidence = JSON.parse(await fs.readFile(evidencePath, "utf8")) as {
+        entries?: Array<{ execution?: { artifacts?: Array<{ path?: string }> } }>;
+        profile?: unknown;
+        scorecard?: { run?: { evidenceEntryCount?: unknown } };
+      };
+      expect(evidence.profile).toBe("release");
+      expect(evidence.scorecard?.run?.evidenceEntryCount).toBe(5);
+      expect(evidence.entries?.map((entry) => entry.execution?.artifacts?.[0]?.path)).toEqual([
+        "discord/report.md",
+        "matrix/report.md",
+        "slack/report.md",
+        "telegram/report.md",
+        "whatsapp/report.md",
+      ]);
+      expectWriteContains(stdoutWrite, "QA run profile: release; categories: 1; scenarios:");
+      expectWriteContains(stdoutWrite, "live channels: discord, matrix, slack, telegram, whatsapp");
+    } finally {
+      await fs.rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
   it("rejects qa profile runs that do not match taxonomy categories", async () => {
     await expect(
       runQaProfileCommand({
@@ -502,6 +646,20 @@ describe("qa cli runtime", () => {
       }),
     ).rejects.toThrow(
       "qa run did not find taxonomy categories for --qa-profile smoke-ci --surface unknown-surface.",
+    );
+    expect(runQaSuite).not.toHaveBeenCalled();
+  });
+
+  it("rejects qa profile scenario filters outside the selected taxonomy categories", async () => {
+    await expect(
+      runQaProfileCommand({
+        repoRoot: "/tmp/openclaw-repo",
+        profile: "smoke-ci",
+        category: "agent-runtime-and-provider-execution.agent-turn-execution",
+        scenarioIds: ["not-a-real-scenario"],
+      }),
+    ).rejects.toThrow(
+      "qa run did not find taxonomy scenarios for --qa-profile smoke-ci --category agent-runtime-and-provider-execution.agent-turn-execution --scenario not-a-real-scenario.",
     );
     expect(runQaSuite).not.toHaveBeenCalled();
   });
@@ -532,6 +690,8 @@ describe("qa cli runtime", () => {
       repoRoot: path.resolve("/tmp/openclaw-repo"),
       outputDir: path.resolve("/tmp/openclaw-repo", ".artifacts/qa/frontier"),
       transportId: "qa-channel",
+      channelDriver: undefined,
+      channelDriverSelection: undefined,
       providerMode: "live-frontier",
       primaryModel: "openai/gpt-5.5",
       alternateModel: "anthropic/claude-sonnet-4-6",
@@ -539,6 +699,48 @@ describe("qa cli runtime", () => {
       thinkingDefault: "medium",
       scenarioIds: ["approval-turn-tool-followthrough"],
     });
+  });
+
+  it("uses the Crabline default channel when selected scenarios do not request one", async () => {
+    await runQaSuiteCommand({
+      repoRoot: "/tmp/openclaw-repo",
+      outputDir: ".artifacts/qa/multipass-telegram",
+      providerMode: "mock-openai",
+      channelDriver: "crabline",
+      scenarioIds: ["channel-chat-baseline"],
+    });
+
+    expect(runQaSuite).toHaveBeenCalledWith({
+      repoRoot: path.resolve("/tmp/openclaw-repo"),
+      outputDir: path.resolve("/tmp/openclaw-repo", ".artifacts/qa/multipass-telegram"),
+      transportId: "qa-channel",
+      channelDriver: "crabline",
+      channelDriverSelection: {
+        capabilityMatrixPath: "crabline-channel-capability-matrix.json",
+        channel: "telegram",
+        channelDriver: "crabline",
+        smokeArtifactPath: "crabline-channel-smoke.json",
+      },
+      providerMode: "mock-openai",
+      primaryModel: undefined,
+      alternateModel: undefined,
+      fastMode: undefined,
+      scenarioIds: ["channel-chat-baseline"],
+    });
+  });
+
+  it("keeps Crabline channel-driver independent from the VM runner", async () => {
+    await expect(
+      runQaSuiteCommand({
+        repoRoot: "/tmp/openclaw-repo",
+        providerMode: "mock-openai",
+        channelDriver: "crabline",
+        channel: "telegram",
+        runner: "multipass",
+      }),
+    ).rejects.toThrow("--channel-driver crabline requires --runner host.");
+    expect(runQaSuite).not.toHaveBeenCalled();
+    expect(runQaMultipass).not.toHaveBeenCalled();
   });
 
   it("passes explicit suite plugin enablements into the host gateway run", async () => {
@@ -553,6 +755,8 @@ describe("qa cli runtime", () => {
       repoRoot: path.resolve("/tmp/openclaw-repo"),
       outputDir: undefined,
       transportId: "qa-channel",
+      channelDriver: undefined,
+      channelDriverSelection: undefined,
       providerMode: "mock-openai",
       primaryModel: undefined,
       alternateModel: undefined,
@@ -574,6 +778,8 @@ describe("qa cli runtime", () => {
       repoRoot: path.resolve("/tmp/openclaw-repo"),
       outputDir: undefined,
       transportId: "qa-channel",
+      channelDriver: undefined,
+      channelDriverSelection: undefined,
       providerMode: "mock-openai",
       primaryModel: undefined,
       alternateModel: undefined,
@@ -624,6 +830,8 @@ describe("qa cli runtime", () => {
       repoRoot: path.resolve("/tmp/openclaw-repo"),
       outputDir: undefined,
       transportId: "qa-channel",
+      channelDriver: undefined,
+      channelDriverSelection: undefined,
       providerMode: "mock-openai",
       primaryModel: undefined,
       alternateModel: undefined,
@@ -2019,6 +2227,8 @@ describe("qa cli runtime", () => {
       repoRoot: path.resolve("/tmp/openclaw-repo"),
       outputDir: undefined,
       transportId: "qa-channel",
+      channelDriver: undefined,
+      channelDriverSelection: undefined,
       providerMode: "mock-openai",
       primaryModel: "openai/gpt-5.5",
       alternateModel: "anthropic/claude-opus-4-8",
