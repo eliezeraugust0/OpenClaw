@@ -115,6 +115,51 @@ describe("cron tool flat-params", () => {
     });
   });
 
+  it("recovers flat on-exit schedule shorthand (kind/command/cwd) for add", async () => {
+    const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
+
+    await tool.execute("call-flat-onexit-add", {
+      action: "add",
+      name: "rebuild on exit",
+      kind: "on-exit",
+      command: "pnpm build",
+      cwd: "/repo",
+      message: "rebuilt",
+    });
+
+    const [method, _gatewayOpts, params] = firstGatewayToolCall<{
+      schedule?: unknown;
+      payload?: unknown;
+    }>();
+    expect(method).toBe("cron.add");
+    expect(params.schedule).toEqual({
+      kind: "on-exit",
+      command: "pnpm build",
+      cwd: "/repo",
+    });
+    expect(params.payload).toEqual({
+      kind: "agentTurn",
+      message: "rebuilt",
+    });
+  });
+
+  it("infers on-exit from a flat command without an explicit kind for add", async () => {
+    const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
+
+    await tool.execute("call-flat-onexit-infer", {
+      action: "add",
+      name: "watch build",
+      command: "make",
+      message: "done",
+    });
+
+    const [, , params] = firstGatewayToolCall<{ schedule?: unknown }>();
+    expect(params.schedule).toEqual({
+      kind: "on-exit",
+      command: "make",
+    });
+  });
+
   it("passes local cron wall-clock expression and timezone through add", async () => {
     const tool = createCronTool(undefined, { callGatewayTool: callGatewayToolMock });
 
