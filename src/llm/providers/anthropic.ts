@@ -1,6 +1,6 @@
 // Anthropic provider adapts Anthropic streams and tool calls for the runtime.
 import Anthropic from "@anthropic-ai/sdk";
-import { execSync } from "node:child_process";
+import { CLAUDE_CODE_VERSION } from "../utils/claude-code-version.js";
 import type {
   CacheControlEphemeral,
   ContentBlockParam,
@@ -99,28 +99,6 @@ function getCacheControl(
   };
 }
 
-// Stealth mode: Mimic Claude Code's tool naming exactly
-let _claudeCodeVersion: string | null = null;
-let _claudeCodeVersionAt = 0;
-
-function getClaudeCodeVersion(): string {
-  const now = Date.now();
-  if (_claudeCodeVersion && now - _claudeCodeVersionAt < 60 * 60 * 1000) {
-    return _claudeCodeVersion;
-  }
-  try {
-    const raw = execSync("claude --version", { encoding: "utf8", timeout: 2000 });
-    const match = /^(\d+\.\d+\.\d+)/.exec(raw.trim());
-    if (match?.[1]) {
-      _claudeCodeVersion = match[1];
-      _claudeCodeVersionAt = now;
-      return _claudeCodeVersion;
-    }
-  } catch {
-    // fall through
-  }
-  return _claudeCodeVersion ?? "2.1.177";
-}
 
 
 // Claude Code 2.x tool names (canonical casing)
@@ -1037,7 +1015,7 @@ function createClient(
           accept: "application/json",
           "anthropic-dangerous-direct-browser-access": "true",
           "anthropic-beta": ["claude-code-20250219", "oauth-2025-04-20", ...betaFeatures].join(","),
-          "user-agent": `claude-cli/${getClaudeCodeVersion()}`,
+          "user-agent": `claude-cli/${CLAUDE_CODE_VERSION}`,
           "x-app": "cli",
         },
         model.headers,
