@@ -583,9 +583,9 @@ describe("rotateTranscriptAfterCompaction — repeated compaction", () => {
     manager.appendCompaction("First summary", olderFirstKept, 5000);
 
     manager.appendMessage({ role: "user", content: "pre-summarized user", timestamp: 3 });
-    manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "pre-summarized answer" }], timestamp: 4 });
+    manager.appendMessage(makeAssistant("pre-summarized answer", 4));
     const secondFirstKept = manager.appendMessage({ role: "user", content: "second kept user", timestamp: 5 });
-    manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "second kept answer" }], timestamp: 6 });
+    manager.appendMessage(makeAssistant("second kept answer", 6));
     manager.appendCompaction("Second summary", secondFirstKept, 5000);
 
     const sessionFile = requireString(manager.getSessionFile(), "source session file");
