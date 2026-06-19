@@ -50,11 +50,7 @@ import {
 } from "./plugin-registry-contributions.js";
 import type { PluginRegistrySnapshot } from "./plugin-registry-snapshot.js";
 import { normalizePluginIdScope } from "./plugin-scope.js";
-import {
-  MEMORY_PLUGIN_ROLES,
-  memoryRoleToSlotKey,
-  resolveMemoryRoleSlot,
-} from "./slot-resolution.js";
+import { listConfiguredMemoryRoleSlotSelections } from "./slot-resolution.js";
 import { MEMORY_PLUGIN_SLOT_KEYS } from "./slots.js";
 
 export type GatewayStartupPluginPlan = {
@@ -154,26 +150,9 @@ function resolveMemorySlotStartupPluginIds(params: {
     ids.add(normalized);
   };
 
-  const addConfiguredAgentRoleSlots = (agentId: string, slots: Record<string, unknown>) => {
-    for (const role of MEMORY_PLUGIN_ROLES) {
-      const slotKey = memoryRoleToSlotKey(role);
-      if (Object.hasOwn(slots, slotKey) || (role === "recall" && Object.hasOwn(slots, "memory"))) {
-        addSlot(resolveMemoryRoleSlot({ cfg: activationSourceConfig, role, agentId }));
-      }
-    }
-  };
-
   const slots = activationSourceConfig.plugins?.slots ?? {};
-  addSlot(slots["memory.recall"] ?? slots.memory);
-  addSlot(slots["memory.compaction"]);
-  addSlot(slots["memory.capture"]);
-  addSlot(slots["memory.dreaming"]);
-  addSlot(slots["memory.userModel"]);
-  for (const agent of activationSourceConfig.agents?.list ?? []) {
-    const agentId = typeof agent?.id === "string" ? agent.id.trim() : "";
-    if (agentId && agent.plugins?.slots) {
-      addConfiguredAgentRoleSlots(agentId, agent.plugins.slots);
-    }
+  for (const selection of listConfiguredMemoryRoleSlotSelections({ cfg: activationSourceConfig })) {
+    addSlot(selection.pluginId);
   }
 
   if (!slots["memory.recall"] && !slots.memory) {

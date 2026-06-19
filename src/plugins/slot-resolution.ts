@@ -70,13 +70,9 @@ export function resolveMemoryRoleSlots(params: {
   cfg: OpenClawConfig;
   agentId?: string;
 }): Record<MemoryPluginRole, string | null | undefined> {
-  return {
-    recall: resolveMemoryRoleSlot({ ...params, role: "recall" }),
-    compaction: resolveMemoryRoleSlot({ ...params, role: "compaction" }),
-    capture: resolveMemoryRoleSlot({ ...params, role: "capture" }),
-    dreaming: resolveMemoryRoleSlot({ ...params, role: "dreaming" }),
-    userModel: resolveMemoryRoleSlot({ ...params, role: "userModel" }),
-  };
+  return Object.fromEntries(
+    MEMORY_PLUGIN_ROLES.map((role) => [role, resolveMemoryRoleSlot({ ...params, role })]),
+  ) as Record<MemoryPluginRole, string | null | undefined>;
 }
 
 export type MemoryRoleSlotSelection = {
@@ -109,41 +105,51 @@ function addMemoryRoleSlotSelection(
   });
 }
 
-export function listConfiguredMemoryRoleSlotSelections(params: {
-  cfg: OpenClawConfig;
-}): MemoryRoleSlotSelection[] {
-  const selections: MemoryRoleSlotSelection[] = [];
-  const rootSlots = params.cfg.plugins?.slots;
+function addConfiguredMemoryRoleSlotSelections(
+  selections: MemoryRoleSlotSelection[],
+  params: {
+    cfg: OpenClawConfig;
+    slots: unknown;
+    agentId?: string;
+  },
+): void {
   for (const role of MEMORY_PLUGIN_ROLES) {
     const slotKey = memoryRoleToSlotKey(role);
-    const hasRoleSlot = hasOwnSlot(rootSlots, slotKey);
-    const hasLegacyRecallSlot = role === "recall" && hasOwnSlot(rootSlots, "memory");
+    const hasRoleSlot = hasOwnSlot(params.slots, slotKey);
+    const hasLegacyRecallSlot = role === "recall" && hasOwnSlot(params.slots, "memory");
     if (!hasRoleSlot && !hasLegacyRecallSlot) {
       continue;
     }
     addMemoryRoleSlotSelection(selections, {
       role,
-      pluginId: resolveMemoryRoleSlot({ cfg: params.cfg, role }),
+      pluginId: resolveMemoryRoleSlot({
+        cfg: params.cfg,
+        role,
+        agentId: params.agentId,
+      }),
+      agentId: params.agentId,
     });
   }
+}
+
+export function listConfiguredMemoryRoleSlotSelections(params: {
+  cfg: OpenClawConfig;
+}): MemoryRoleSlotSelection[] {
+  const selections: MemoryRoleSlotSelection[] = [];
+  addConfiguredMemoryRoleSlotSelections(selections, {
+    cfg: params.cfg,
+    slots: params.cfg.plugins?.slots,
+  });
   for (const agent of listAgentEntries(params.cfg)) {
     const agentId = agent.id?.trim();
     if (!agentId || !agent.plugins?.slots) {
       continue;
     }
-    for (const role of MEMORY_PLUGIN_ROLES) {
-      const slotKey = memoryRoleToSlotKey(role);
-      const hasRoleSlot = hasOwnSlot(agent.plugins.slots, slotKey);
-      const hasLegacyRecallSlot = role === "recall" && hasOwnSlot(agent.plugins.slots, "memory");
-      if (!hasRoleSlot && !hasLegacyRecallSlot) {
-        continue;
-      }
-      addMemoryRoleSlotSelection(selections, {
-        role,
-        pluginId: resolveMemoryRoleSlot({ cfg: params.cfg, role, agentId }),
-        agentId,
-      });
-    }
+    addConfiguredMemoryRoleSlotSelections(selections, {
+      cfg: params.cfg,
+      slots: agent.plugins.slots,
+      agentId,
+    });
   }
   return selections;
 }
