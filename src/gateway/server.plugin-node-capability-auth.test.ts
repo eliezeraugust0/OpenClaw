@@ -85,8 +85,17 @@ async function listen(
       sockets.delete(socket);
     });
   });
-  await new Promise<void>((resolve) => {
-    server.listen(0, host, resolve);
+  await new Promise<void>((resolve, reject) => {
+    const onError = (err: Error) => {
+      server.off("listening", onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.listen(0, host, onListening);
   });
   const addr = server.address();
   const port = typeof addr === "object" && addr ? addr.port : 0;
@@ -379,8 +388,9 @@ async function withCanvasGatewayHarness(params: {
     rateLimiter: params.rateLimiter,
   });
 
-  const listener = await listen(httpServer, params.listenHost);
+  let listener: Awaited<ReturnType<typeof listen>> | undefined;
   try {
+    listener = await listen(httpServer, params.listenHost);
     await params.run({ listener, clients });
   } finally {
     for (const ws of canvasWss.clients) {
@@ -395,7 +405,7 @@ async function withCanvasGatewayHarness(params: {
     await new Promise<void>((resolve) => {
       wss.close(() => resolve());
     });
-    await listener.close();
+    await listener?.close();
     params.rateLimiter?.dispose();
   }
 }
