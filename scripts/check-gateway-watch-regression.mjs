@@ -498,7 +498,7 @@ export function buildTimedWatchCommand(
   const isolatedConfigPath = path.join(isolatedStateDir, "openclaw.json");
   // CI env hooks can contain bash-only `declare` lines; running the watch shell
   // under sh delays gateway readiness behind stderr noise before the idle window.
-  const shellPath = deps.shellPath ?? resolveTimedWatchShell();
+  const shellPath = deps.shellPath ?? resolveTimedWatchShell(deps);
   const shellSource = [
     'echo "$$" > "$OPENCLAW_WATCH_PID_FILE"',
     'mkdir -p "$OPENCLAW_STATE_DIR"',

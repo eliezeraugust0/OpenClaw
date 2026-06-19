@@ -136,7 +136,8 @@ describe("check-gateway-watch-regression", () => {
       "/tmp/openclaw-watch",
       19042,
       {
-        shellPath: "/usr/bin/bash",
+        existsSync: (candidate: string) =>
+          candidate === "/usr/bin/bash" || candidate === "/usr/bin/time",
       },
     );
     const shellIndex = command.args.indexOf("/usr/bin/bash");
