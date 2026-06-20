@@ -7,6 +7,7 @@ import {
   validateDevicePairListParams,
   validateDevicePairRemoveParams,
   validateDevicePairRejectParams,
+  validateDevicePairRenameParams,
   validateDeviceTokenRevokeParams,
   validateDeviceTokenRotateParams,
 } from "../../../packages/gateway-protocol/src/index.js";
@@ -24,6 +25,7 @@ import {
   revokeDeviceToken,
   rotateDeviceToken,
   summarizeDeviceTokens,
+  updatePairedDeviceMetadata,
 } from "../../infra/device-pairing.js";
 import type { DiagnosticSecurityEventInput } from "../../infra/diagnostic-events.js";
 import {
@@ -486,6 +488,36 @@ export const deviceHandlers: GatewayRequestHandlers = {
     queueMicrotask(() => {
       context.disconnectClientsForDevice?.(removed.deviceId);
     });
+  },
+  "device.pair.rename": async ({ params, respond }) => {
+    if (!validateDevicePairRenameParams(params)) {
+      respond(
+        false,
+        undefined,
+        errorShape(
+          ErrorCodes.INVALID_REQUEST,
+          `invalid device.pair.rename params: ${formatValidationErrors(
+            validateDevicePairRenameParams.errors,
+          )}`,
+        ),
+      );
+      return;
+    }
+    const { deviceId, displayName } = params as {
+      deviceId: string;
+      displayName: string;
+    };
+    const trimmed = displayName.trim();
+    if (!trimmed) {
+      respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, "displayName required"));
+      return;
+    }
+    const updated = await updatePairedDeviceMetadata(deviceId, { displayName: trimmed });
+    if (!updated) {
+      respond(false, undefined, errorShape(ErrorCodes.INVALID_REQUEST, "unknown deviceId"));
+      return;
+    }
+    respond(true, { deviceId, displayName: trimmed }, undefined);
   },
   "device.token.rotate": async ({ params, respond, context, client }) => {
     if (!validateDeviceTokenRotateParams(params)) {
