@@ -2549,6 +2549,7 @@ export const registerTelegramHandlers = ({
             options: {
               forceWasMentioned: true,
               messageIdOverride: callback.id,
+              suppressSilentReplyFallback: true,
             },
           });
           return;
@@ -2580,6 +2581,7 @@ export const registerTelegramHandlers = ({
           options: {
             forceWasMentioned: true,
             messageIdOverride: callback.id,
+            suppressSilentReplyFallback: true,
           },
         });
         return;
@@ -2965,6 +2967,7 @@ export const registerTelegramHandlers = ({
           ...(nativeCallbackCommand ? { commandSource: "native" as const } : {}),
           forceWasMentioned: true,
           messageIdOverride: callback.id,
+          suppressSilentReplyFallback: true,
         },
       });
     } catch (err) {
