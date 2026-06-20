@@ -526,6 +526,39 @@ export class MemoryIndexManager extends MemoryManagerEmbeddingOps implements Mem
     });
   }
 
+  protected markEmbeddingProviderFailed(err: unknown): void {
+    this.markLocalEmbeddingProviderDegraded(err);
+    if (!this.provider) {
+      return;
+    }
+    // Preserve fail-closed behavior for explicitly configured non-local providers.
+    // Only optional/default providers (auto, local, unconfigured) degrade to FTS fallback.
+    if (this.providerRequirement.mode === "required") {
+      log.warn("memory embeddings: required provider failed, preserving fail-closed", {
+        provider: this.provider.id,
+        error: formatErrorMessage(err),
+      });
+      return;
+    }
+    const message = formatErrorMessage(err);
+    const failedProvider = this.provider;
+    this.provider = null;
+    this.providerRuntime = undefined;
+    this.providerUnavailableReason = `Embedding provider degraded: ${message}`;
+    this.providerLifecycle = createDegradedMemoryProviderLifecycle({
+      providerId: failedProvider.id,
+      reason: message,
+    });
+    EMBEDDING_PROBE_CACHE.delete(this.cacheKey);
+    this.providerKey = this.computeProviderKey();
+    this.batch = this.resolveBatchConfig();
+    this.vector.semanticAvailable = false;
+    log.warn("memory embeddings: provider degraded after persistent failures", {
+      provider: failedProvider.id,
+      error: message,
+    });
+  }
+
   protected isRequiredProviderUnavailable(): boolean {
     return this.providerRequirement.mode === "required" && !this.provider;
   }
