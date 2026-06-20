@@ -19,7 +19,12 @@ const sleepMock = vi.hoisted(() =>
   }),
 );
 const childUnref = vi.hoisted(() => vi.fn());
-const spawn = vi.hoisted(() => vi.fn(() => ({ unref: childUnref })));
+const spawn = vi.hoisted(() =>
+  vi.fn<() => { pid: number | undefined; unref: ReturnType<typeof vi.fn> }>(() => ({
+    pid: undefined,
+    unref: childUnref,
+  })),
+);
 type SpawnSyncResult = {
   pid: number;
   output: (string | null)[];
@@ -259,8 +264,17 @@ beforeEach(() => {
     listeners: [],
     hints: [],
   });
-  spawn.mockClear();
-  spawnSync.mockClear();
+  spawn.mockReset();
+  spawn.mockImplementation(() => ({ pid: undefined, unref: childUnref }));
+  spawnSync.mockReset();
+  spawnSync.mockImplementation(() => ({
+    pid: 0,
+    output: [null, "", ""],
+    stdout: "",
+    stderr: "",
+    status: 0,
+    signal: null,
+  }));
   childUnref.mockClear();
   timeState.now = 0;
   vi.spyOn(Date, "now").mockImplementation(() => timeState.now);
@@ -397,11 +411,24 @@ describe("Windows startup fallback", () => {
     });
   });
 
-  it("does not relaunch when the node Scheduled Task process is already running", async () => {
+  it("does not treat a foreground gateway listener as gateway Scheduled Task launch evidence", async () => {
+    await withWindowsEnv("openclaw-win-startup-", async ({ env }) => {
+      fastForwardTaskStartWait();
+      findVerifiedGatewayListenerPidsOnPortSync.mockReturnValue([4242]);
+      addAcceptedRunNeverStartsResponses();
+
+      await installGatewayScheduledTask(env);
+
+      expectStartupFallbackSpawn();
+    });
+  });
+
+  it("does not treat pre-existing process as launch evidence when process existed in baseline", async () => {
     await withWindowsEnv("openclaw-win-startup-", async ({ env }) => {
       vi.spyOn(process, "platform", "get").mockReturnValue("win32");
       fastForwardTaskStartWait();
-      findVerifiedGatewayListenerPidsOnPortSync.mockReturnValue([4242]);
+
+      // Mock process snapshot to return a pre-existing process with matching arguments
       spawnSync.mockImplementation((command, args) => {
         if (
           command === "powershell" &&
@@ -416,7 +443,7 @@ describe("Windows startup fallback", () => {
             stdout: JSON.stringify([
               {
                 ProcessId: 5151,
-                CommandLine: "node openclaw node run --host 127.0.0.1 --port 18789",
+                CommandLine: "node gateway.js --port 18789",
               },
             ]),
             stderr: "",
@@ -432,6 +459,133 @@ describe("Windows startup fallback", () => {
           status: 0,
           signal: null,
         };
+      });
+      addAcceptedRunNeverStartsResponses();
+
+      await installGatewayScheduledTask(env);
+
+      // Should fallback because the process existed in baseline (pre-existing)
+      expectStartupFallbackSpawn();
+    });
+  });
+
+  it("does not relaunch when the gateway Scheduled Task process matches installed arguments", async () => {
+    await withWindowsEnv("openclaw-win-startup-", async ({ env }) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      fastForwardTaskStartWait();
+      findVerifiedGatewayListenerPidsOnPortSync.mockReturnValue([4242]);
+      let processQueryCallCount = 0;
+      spawnSync.mockImplementation((command, args) => {
+        if (
+          command === "powershell" &&
+          Array.isArray(args) &&
+          args.includes(
+            "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
+          )
+        ) {
+          processQueryCallCount++;
+          if (processQueryCallCount === 1) {
+            return makeSpawnSyncResult({ stdout: "[]" });
+          }
+          return makeSpawnSyncResult({
+            stdout: JSON.stringify([
+              {
+                ProcessId: 5151,
+                CommandLine: "node gateway.js --port 18789",
+              },
+            ]),
+          });
+        }
+        return makeSpawnSyncResult();
+      });
+      addAcceptedRunNeverStartsResponses();
+
+      await installGatewayScheduledTask(env);
+
+      expect(spawn).not.toHaveBeenCalled();
+    });
+  });
+
+  it("verifies port ownership after fallback spawn", async () => {
+    await withWindowsEnv("openclaw-win-startup-", async ({ env }) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      fastForwardTaskStartWait();
+
+      // Mock process snapshot to return empty (no pre-existing processes)
+      spawnSync.mockImplementation((command, args) => {
+        if (
+          command === "powershell" &&
+          Array.isArray(args) &&
+          args.includes(
+            "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
+          )
+        ) {
+          return {
+            pid: 0,
+            output: [null, "", ""],
+            stdout: JSON.stringify([]),
+            stderr: "",
+            status: 0,
+            signal: null,
+          };
+        }
+        return {
+          pid: 0,
+          output: [null, "", ""],
+          stdout: "",
+          stderr: "",
+          status: 0,
+          signal: null,
+        };
+      });
+
+      // Mock spawn to return a PID for the fallback process
+      const fallbackPid = 9999;
+      spawn.mockReturnValue({ pid: fallbackPid, unref: childUnref });
+
+      // Mock findVerifiedGatewayListenerPidsOnPortSync to return the fallback PID after spawn
+      findVerifiedGatewayListenerPidsOnPortSync.mockImplementation(() => {
+        // First call returns empty (before spawn), second call returns the fallback PID
+        return [fallbackPid];
+      });
+
+      addAcceptedRunNeverStartsResponses();
+
+      await installGatewayScheduledTask(env);
+
+      // Should spawn fallback and verify port ownership
+      expectStartupFallbackSpawn();
+    });
+  });
+
+  it("does not relaunch when the node Scheduled Task process is already running", async () => {
+    await withWindowsEnv("openclaw-win-startup-", async ({ env }) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      fastForwardTaskStartWait();
+      findVerifiedGatewayListenerPidsOnPortSync.mockReturnValue([4242]);
+      let processQueryCallCount = 0;
+      spawnSync.mockImplementation((command, args) => {
+        if (
+          command === "powershell" &&
+          Array.isArray(args) &&
+          args.includes(
+            "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
+          )
+        ) {
+          processQueryCallCount++;
+          if (processQueryCallCount === 1) {
+            return makeSpawnSyncResult({ stdout: "[]" });
+          }
+          return makeSpawnSyncResult({
+            stdout: JSON.stringify([
+              {
+                ProcessId: 5151,
+                CommandLine: "node openclaw node run --host 127.0.0.1 --port 18789",
+              },
+            ]),
+          });
+        }
+        return makeSpawnSyncResult();
       });
       addAcceptedRunNeverStartsResponses();
 
@@ -472,6 +626,7 @@ describe("Windows startup fallback", () => {
       vi.spyOn(process, "platform", "get").mockReturnValue("win32");
       const taskScriptPath = resolveTaskScriptPath(env);
       fastForwardTaskStartWait();
+      let processQueryCallCount = 0;
       spawnSync.mockImplementation((command, args) => {
         if (
           command === "powershell" &&
@@ -480,28 +635,20 @@ describe("Windows startup fallback", () => {
             "Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress",
           )
         ) {
-          return {
-            pid: 0,
-            output: [null, "", ""],
+          processQueryCallCount++;
+          if (processQueryCallCount === 1) {
+            return makeSpawnSyncResult({ stdout: "[]" });
+          }
+          return makeSpawnSyncResult({
             stdout: JSON.stringify([
               {
                 ProcessId: 4242,
                 CommandLine: `cmd.exe /d /s /c "${taskScriptPath}"`,
               },
             ]),
-            stderr: "",
-            status: 0,
-            signal: null,
-          };
+          });
         }
-        return {
-          pid: 0,
-          output: [null, "", ""],
-          stdout: "",
-          stderr: "",
-          status: 0,
-          signal: null,
-        };
+        return makeSpawnSyncResult();
       });
       addAcceptedRunNeverStartsResponses();
 
