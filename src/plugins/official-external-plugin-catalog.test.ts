@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   type OfficialExternalPluginCatalogEntry,
   getOfficialExternalPluginCatalogEntry,
+  getOfficialExternalPluginCatalogManifest,
   listOfficialExternalPluginCatalogEntries,
   resolveOfficialExternalProviderContractPluginIds,
   resolveOfficialExternalProviderPluginIds,
@@ -62,11 +63,16 @@ describe("official external plugin catalog", () => {
   });
 
   it("keeps Sherpa ONNX TTS ClawHub-only without inventing an npm fallback", () => {
-    expect(resolveOfficialExternalPluginInstall(expectCatalogEntry("sherpa-onnx-tts"))).toEqual({
+    const sherpa = expectCatalogEntry("sherpa-onnx-tts");
+
+    expect(resolveOfficialExternalPluginInstall(sherpa)).toEqual({
       clawhubSpec: "clawhub:@openclaw/sherpa-onnx-tts",
       defaultChoice: "clawhub",
       minHostVersion: ">=2026.6.8",
     });
+    expect(
+      getOfficialExternalPluginCatalogManifest(sherpa)?.contracts?.speechProviders,
+    ).toBeUndefined();
   });
 
   it("resolves third-party channel lookup aliases to published plugin ids", () => {

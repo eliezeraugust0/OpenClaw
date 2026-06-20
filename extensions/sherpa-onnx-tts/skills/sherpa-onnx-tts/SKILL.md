@@ -105,29 +105,11 @@ export PATH="{baseDir}/bin:$PATH"
 {baseDir}/bin/sherpa-onnx-tts -o ./tts.wav "Hello from local TTS."
 ```
 
-## Use as OpenClaw's TTS provider
+## Security limitation
 
-Install the owning plugin, then use the first-class Sherpa provider:
-
-```json5
-{
-  messages: {
-    tts: {
-      provider: "sherpa-onnx-tts",
-      providers: {
-        "sherpa-onnx-tts": {
-          outputFormat: "wav",
-          timeoutMs: 120000,
-        },
-      },
-    },
-  },
-}
-```
-
-Use `runtimeDir`, `modelDir`, `modelFile`, `tokensFile`, or `dataDir` under
-`providers["sherpa-onnx-tts"]` when the assets are outside the default
-OpenClaw tools directory. The provider also exposes the short alias `sherpa`.
+Sherpa ONNX v1.13.2 accepts synthesized text only as a native process argument,
+which local process inspection can expose. Treat wrapper text as observable on
+the host and do not use it for sensitive content.
 
 Notes:
 

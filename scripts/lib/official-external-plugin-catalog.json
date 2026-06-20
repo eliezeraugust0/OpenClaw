@@ -492,12 +492,6 @@
           "id": "sherpa-onnx-tts",
           "label": "Sherpa ONNX TTS"
         },
-        "contracts": {
-          "speechProviders": [
-            "sherpa-onnx-tts",
-            "sherpa"
-          ]
-        },
         "install": {
           "clawhubSpec": "clawhub:@openclaw/sherpa-onnx-tts",
           "defaultChoice": "clawhub",

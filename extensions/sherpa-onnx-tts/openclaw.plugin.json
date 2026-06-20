@@ -4,11 +4,8 @@
     "onStartup": false
   },
   "name": "Sherpa ONNX TTS",
-  "description": "Offline local text-to-speech using sherpa-onnx.",
+  "description": "Offline local text-to-speech skill using sherpa-onnx.",
   "skills": ["./skills"],
-  "contracts": {
-    "speechProviders": ["sherpa-onnx-tts", "sherpa"]
-  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,

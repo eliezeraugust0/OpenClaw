@@ -289,7 +289,7 @@ Each entry lists the package, distribution route, and description.
 
 - **[qwen](/plugins/reference/qwen)** (`@openclaw/qwen-provider`) - npm; ClawHub: `clawhub:@openclaw/qwen-provider`. Adds Qwen, Qwen Cloud, Model Studio, DashScope, Qwen Oauth, Qwen Portal, Qwen CLI model provider support to OpenClaw.
 
-- **[sherpa-onnx-tts](/plugins/reference/sherpa-onnx-tts)** (`@openclaw/sherpa-onnx-tts`) - ClawHub: `clawhub:@openclaw/sherpa-onnx-tts`. Offline local text-to-speech using sherpa-onnx.
+- **[sherpa-onnx-tts](/plugins/reference/sherpa-onnx-tts)** (`@openclaw/sherpa-onnx-tts`) - ClawHub: `clawhub:@openclaw/sherpa-onnx-tts`. Offline local text-to-speech skill using sherpa-onnx.
 
 - **[slack](/plugins/reference/slack)** (`@openclaw/slack`) - npm; ClawHub. OpenClaw Slack channel plugin for channels, DMs, commands, and app events.
 
