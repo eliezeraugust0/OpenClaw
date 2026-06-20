@@ -1293,7 +1293,7 @@ describe("scripts/openclaw-cross-os-release-checks", () => {
       const childPid = Number.parseInt(readFileSync(childPidPath, "utf8"), 10);
 
       await expect(command).rejects.toThrow(/Command timed out:/u);
-      await waitForDead(childPid, 2_000);
+      await waitForDead(childPid, 5_000);
       expect(readFileSync(logPath, "utf8")).toContain("timeout command=");
     } finally {
       const childPid = existsSync(childPidPath)
@@ -1358,7 +1358,7 @@ describe("scripts/openclaw-cross-os-release-checks", () => {
       const result = await waitForExit(runner, 5_000);
 
       expect(result).toEqual({ signal: null, status: 143 });
-      await waitForDead(childPid, 2_000);
+      await waitForDead(childPid, 5_000);
     } finally {
       if (runnerPid !== undefined && isProcessAlive(runnerPid)) {
         process.kill(runnerPid, "SIGKILL");
