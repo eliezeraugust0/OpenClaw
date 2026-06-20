@@ -20,7 +20,6 @@ import {
 } from "../infra/clawhub.js";
 import { defaultRuntime } from "../runtime.js";
 import {
-  collectConfiguredLegacyBundledClawHubSkillSlugs,
   installSkillFromClawHub,
   readVerifiedClawHubSkillSourceUrl,
   readTrackedClawHubSkillSlugs,
@@ -450,16 +449,8 @@ export function registerSkillsCli(program: Command) {
           }
           const tracked = await readTrackedClawHubSkillSlugs(target.workspaceDir);
           if (opts.all && tracked.length === 0) {
-            const configuredLegacy = collectConfiguredLegacyBundledClawHubSkillSlugs(
-              target.config,
-              {
-                agentId: target.agentId,
-              },
-            );
-            if (configuredLegacy.size === 0) {
-              defaultRuntime.log("No tracked ClawHub skills to update.");
-              return;
-            }
+            defaultRuntime.log("No tracked ClawHub skills to update.");
+            return;
           }
           const results = await updateSkillsFromClawHub({
             workspaceDir: target.workspaceDir,

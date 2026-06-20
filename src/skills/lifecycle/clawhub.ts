@@ -235,48 +235,6 @@ function formatClawHubSkillRef(ref: ClawHubSkillRef): string {
   return ref.ownerHandle ? `@${ref.ownerHandle}/${ref.slug}` : ref.slug;
 }
 
-function normalizeLegacyBundledClawHubSkillSlug(value: string): string | undefined {
-  try {
-    const slug = normalizeTrackedSkillSlug(value);
-    return LEGACY_BUNDLED_CLAWHUB_SKILL_SLUGS.has(slug) ? slug : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function collectConfiguredLegacyBundledClawHubSkillSlugs(
-  config: OpenClawConfig | undefined,
-  options?: { agentId?: string },
-): Set<string> {
-  const slugs = new Set<string>();
-  const add = (value: unknown) => {
-    if (typeof value !== "string") {
-      return;
-    }
-    const slug = normalizeLegacyBundledClawHubSkillSlug(value);
-    if (slug) {
-      slugs.add(slug);
-    }
-  };
-
-  for (const value of config?.skills?.allowBundled ?? []) {
-    add(value);
-  }
-  for (const value of Object.keys(config?.skills?.entries ?? {})) {
-    add(value);
-  }
-  for (const value of config?.agents?.defaults?.skills ?? []) {
-    add(value);
-  }
-  if (options?.agentId) {
-    const agent = config?.agents?.list?.find((candidate) => candidate.id === options.agentId);
-    for (const value of agent?.skills ?? []) {
-      add(value);
-    }
-  }
-  return slugs;
-}
-
 async function resolveRequestedUpdateRef(params: {
   workspaceDir: string;
   requestedSlug: string;
@@ -1567,9 +1525,6 @@ export async function updateSkillsFromClawHub(params: {
   config?: OpenClawConfig;
 }): Promise<UpdateClawHubSkillResult[]> {
   const lock = await readClawHubSkillsLockfile(params.workspaceDir);
-  const configuredLegacySlugs = collectConfiguredLegacyBundledClawHubSkillSlugs(params.config, {
-    agentId: params.agentId,
-  });
   const targets: ClawHubSkillRef[] = params.slug
     ? [
         await resolveRequestedUpdateRef({
@@ -1578,12 +1533,9 @@ export async function updateSkillsFromClawHub(params: {
           lock,
         }),
       ]
-    : [
-        ...new Set([
-          ...Object.keys(lock.skills).map((slug) => normalizeTrackedSkillSlug(slug)),
-          ...configuredLegacySlugs,
-        ]),
-      ].map((slug) => ({ slug }));
+    : [...new Set(Object.keys(lock.skills).map((slug) => normalizeTrackedSkillSlug(slug)))].map(
+        (slug) => ({ slug }),
+      );
   const results: UpdateClawHubSkillResult[] = [];
   for (const target of targets) {
     const tracked = await resolveTrackedUpdateTarget({
@@ -1593,8 +1545,9 @@ export async function updateSkillsFromClawHub(params: {
       lock,
       baseUrl: params.baseUrl,
       allowInstallIfUntracked:
-        configuredLegacySlugs.has(target.slug) ||
-        (params.slug !== undefined && LEGACY_BUNDLED_CLAWHUB_SKILL_SLUGS.has(target.slug)),
+        params.slug !== undefined &&
+        target.ownerHandle !== undefined &&
+        LEGACY_BUNDLED_CLAWHUB_SKILL_SLUGS.has(target.slug),
     });
     if (!tracked.ok) {
       results.push({

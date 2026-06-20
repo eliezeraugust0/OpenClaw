@@ -106,8 +106,8 @@ function resolveConfigEnv(config: SherpaConfig, key: string): string {
   return normalizeEnv(config.env?.[key] ?? process.env[key]);
 }
 
-function resolveOsHomeDir(): string {
-  const envHome = normalizeEnv(process.env.HOME) || normalizeEnv(process.env.USERPROFILE);
+function resolveOsHomeDir(config: SherpaConfig): string {
+  const envHome = resolveConfigEnv(config, "HOME") || resolveConfigEnv(config, "USERPROFILE");
   if (envHome) {
     return path.resolve(envHome);
   }
@@ -118,42 +118,42 @@ function resolveOsHomeDir(): string {
   }
 }
 
-function resolveHomeDir(): string {
-  const explicit = normalizeEnv(process.env.OPENCLAW_HOME);
+function resolveHomeDir(config: SherpaConfig): string {
+  const explicit = resolveConfigEnv(config, "OPENCLAW_HOME");
   if (!explicit) {
-    return resolveOsHomeDir();
+    return resolveOsHomeDir(config);
   }
   if (explicit === "~" || explicit.startsWith("~/") || explicit.startsWith("~\\")) {
-    return path.resolve(explicit.replace(/^~(?=$|[\\/])/, resolveOsHomeDir()));
+    return path.resolve(explicit.replace(/^~(?=$|[\\/])/, resolveOsHomeDir(config)));
   }
   return path.resolve(explicit);
 }
 
-function resolveUserPath(value: string): string {
+function resolveUserPath(value: string, config: SherpaConfig): string {
   const trimmed = value.trim();
   if (trimmed.startsWith("~")) {
-    return path.resolve(trimmed.replace(/^~(?=$|[\\/])/, resolveHomeDir()));
+    return path.resolve(trimmed.replace(/^~(?=$|[\\/])/, resolveHomeDir(config)));
   }
   return path.resolve(trimmed);
 }
 
-function resolveStateDir(): string {
-  const override = normalizeEnv(process.env.OPENCLAW_STATE_DIR);
+function resolveStateDir(config: SherpaConfig): string {
+  const override = resolveConfigEnv(config, "OPENCLAW_STATE_DIR");
   if (override) {
-    return resolveUserPath(override);
+    return resolveUserPath(override, config);
   }
-  const configPath = normalizeEnv(process.env.OPENCLAW_CONFIG_PATH);
+  const configPath = resolveConfigEnv(config, "OPENCLAW_CONFIG_PATH");
   if (configPath) {
-    return path.dirname(resolveUserPath(configPath));
+    return path.dirname(resolveUserPath(configPath, config));
   }
-  return path.join(resolveHomeDir(), ".openclaw");
+  return path.join(resolveHomeDir(config), ".openclaw");
 }
 
 function resolveRuntimeDir(config: SherpaConfig): string {
   return (
     config.runtimeDir ??
     (resolveConfigEnv(config, "SHERPA_ONNX_RUNTIME_DIR") ||
-      path.join(resolveStateDir(), "tools", "sherpa-onnx-tts", "runtime"))
+      path.join(resolveStateDir(config), "tools", "sherpa-onnx-tts", "runtime"))
   );
 }
 
@@ -162,7 +162,7 @@ function resolveModelDir(config: SherpaConfig): string {
     config.modelDir ??
     (resolveConfigEnv(config, "SHERPA_ONNX_MODEL_DIR") ||
       path.join(
-        resolveStateDir(),
+        resolveStateDir(config),
         "tools",
         "sherpa-onnx-tts",
         "models",
@@ -340,7 +340,7 @@ export function buildSherpaOnnxSpeechProvider(): SpeechProviderPlugin {
 
     async synthesize(req: SpeechSynthesisRequest) {
       const config = readProviderConfig(req.providerConfig);
-      log.debug(`synthesize: text=${req.text.slice(0, 50)}...`);
+      log.debug(`synthesize: textLength=${req.text.length}`);
       const temp = await tempWorkspace({
         rootDir: resolvePreferredOpenClawTmpDir(),
         prefix: "openclaw-sherpa-tts-",
@@ -381,7 +381,7 @@ export function buildSherpaOnnxSpeechProvider(): SpeechProviderPlugin {
 
     async synthesizeTelephony(req: SpeechTelephonySynthesisRequest) {
       const config = readProviderConfig(req.providerConfig);
-      log.debug(`synthesizeTelephony: text=${req.text.slice(0, 50)}...`);
+      log.debug(`synthesizeTelephony: textLength=${req.text.length}`);
       const temp = await tempWorkspace({
         rootDir: resolvePreferredOpenClawTmpDir(),
         prefix: "openclaw-sherpa-tts-",

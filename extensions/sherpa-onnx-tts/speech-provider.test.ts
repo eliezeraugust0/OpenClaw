@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const spawnMock = vi.hoisted(() => vi.fn());
 const runFfmpegMock = vi.hoisted(() => vi.fn<(args: string[]) => Promise<string | void>>());
+const logDebugMock = vi.hoisted(() => vi.fn());
 
 vi.mock("node:child_process", async (importOriginal) => ({
   ...(await importOriginal<typeof import("node:child_process")>()),
@@ -17,6 +18,10 @@ vi.mock("node:child_process", async (importOriginal) => ({
 
 vi.mock("openclaw/plugin-sdk/media-runtime", () => ({
   runFfmpeg: runFfmpegMock,
+}));
+
+vi.mock("openclaw/plugin-sdk/runtime-env", () => ({
+  createSubsystemLogger: () => ({ debug: logDebugMock }),
 }));
 
 import { buildSherpaOnnxSpeechProvider, resolveSherpaOnnxWrapperPath } from "./speech-provider.js";
@@ -206,6 +211,49 @@ describe("buildSherpaOnnxSpeechProvider", () => {
     });
   });
 
+  it.each([
+    {
+      name: "OPENCLAW_STATE_DIR",
+      fixtureDir: (root: string) => root,
+      providerEnv: (stateDir: string) => ({ OPENCLAW_STATE_DIR: stateDir }),
+    },
+    {
+      name: "OPENCLAW_CONFIG_PATH",
+      fixtureDir: (root: string) => path.join(root, "profile"),
+      providerEnv: (stateDir: string) => ({
+        OPENCLAW_CONFIG_PATH: path.join(stateDir, "openclaw.json"),
+      }),
+    },
+    {
+      name: "OPENCLAW_HOME",
+      fixtureDir: (root: string) => path.join(root, "home", ".openclaw"),
+      providerEnv: (stateDir: string) => ({ OPENCLAW_HOME: path.dirname(stateDir) }),
+    },
+  ])("reports configured from provider env $name", async ({ fixtureDir, providerEnv }) => {
+    await withTempDir("openclaw-sherpa-provider-", async (root) => {
+      const stateDir = createConfiguredStateFixture(fixtureDir(root));
+      withEnv(
+        {
+          OPENCLAW_STATE_DIR: "",
+          OPENCLAW_CONFIG_PATH: "",
+          OPENCLAW_HOME: "",
+          SHERPA_ONNX_RUNTIME_DIR: "",
+          SHERPA_ONNX_MODEL_DIR: "",
+        },
+        () => {
+          expect(
+            provider.isConfigured?.({
+              providerConfig: {
+                env: providerEnv(stateDir),
+              },
+              timeoutMs: 1000,
+            }),
+          ).toBe(true);
+        },
+      );
+    });
+  });
+
   it("does not report configured for implicit multi-model directories", async () => {
     await withTempDir("openclaw-sherpa-provider-", async (root) => {
       const stateDir = createConfiguredStateFixture(root);
@@ -259,6 +307,8 @@ describe("buildSherpaOnnxSpeechProvider", () => {
       voiceCompatible: false,
     });
     expect(runFfmpegMock).not.toHaveBeenCalled();
+    expect(logDebugMock).toHaveBeenCalledWith("synthesize: textLength=11");
+    expect(logDebugMock).not.toHaveBeenCalledWith(expect.stringContaining("hello world"));
   });
 
   it("uses the request timeout when provider config does not override it", async () => {
@@ -350,5 +400,7 @@ describe("buildSherpaOnnxSpeechProvider", () => {
       "-f",
       "s16le",
     ]);
+    expect(logDebugMock).toHaveBeenCalledWith("synthesizeTelephony: textLength=11");
+    expect(logDebugMock).not.toHaveBeenCalledWith(expect.stringContaining("phone reply"));
   });
 });

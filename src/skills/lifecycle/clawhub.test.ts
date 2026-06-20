@@ -1104,21 +1104,8 @@ describe("skills-clawhub", () => {
       }
     });
 
-    it("installs configured legacy bundled skill slugs during update all", async () => {
+    it("does not install configured legacy bundled skill slugs during update all", async () => {
       const workspaceDir = await tempDirs.make("openclaw-legacy-bundled-update-");
-      fetchClawHubSkillInstallResolutionMock.mockResolvedValueOnce({
-        ok: true,
-        slug: "apple-notes",
-        installKind: "archive",
-        archive: {
-          version: "1.0.0",
-          downloadUrl: "https://clawhub.ai/api/v1/download?slug=apple-notes&version=1.0.0",
-        },
-      });
-      installPackageDirMock.mockResolvedValueOnce({
-        ok: true,
-        targetDir: path.join(workspaceDir, "skills", "apple-notes"),
-      });
       const results = await updateSkillsFromClawHub({
         workspaceDir,
         config: {
@@ -1130,19 +1117,9 @@ describe("skills-clawhub", () => {
         },
       });
 
-      expect(fetchClawHubSkillInstallResolutionMock).toHaveBeenCalledWith({
-        slug: "apple-notes",
-        baseUrl: undefined,
-      });
-      expect(results).toEqual([
-        expect.objectContaining({
-          ok: true,
-          slug: "apple-notes",
-          previousVersion: null,
-          version: "1.0.0",
-          targetDir: path.join(workspaceDir, "skills", "apple-notes"),
-        }),
-      ]);
+      expect(results).toEqual([]);
+      expect(fetchClawHubSkillInstallResolutionMock).not.toHaveBeenCalled();
+      expect(installPackageDirMock).not.toHaveBeenCalled();
     });
 
     it("does not migrate plugin-owned Sherpa through the skill updater", async () => {
@@ -1164,21 +1141,8 @@ describe("skills-clawhub", () => {
       expect(installPackageDirMock).not.toHaveBeenCalled();
     });
 
-    it("collects only the selected agent legacy skills for update all", async () => {
+    it("does not install selected-agent legacy skills during update all", async () => {
       const workspaceDir = await tempDirs.make("openclaw-legacy-selected-agent-update-");
-      fetchClawHubSkillInstallResolutionMock.mockResolvedValueOnce({
-        ok: true,
-        slug: "apple-notes",
-        installKind: "archive",
-        archive: {
-          version: "1.0.0",
-          downloadUrl: "https://clawhub.ai/api/v1/download?slug=apple-notes&version=1.0.0",
-        },
-      });
-      installPackageDirMock.mockResolvedValueOnce({
-        ok: true,
-        targetDir: path.join(workspaceDir, "skills", "apple-notes"),
-      });
 
       const results = await updateSkillsFromClawHub({
         workspaceDir,
@@ -1193,56 +1157,27 @@ describe("skills-clawhub", () => {
         },
       });
 
-      expect(fetchClawHubSkillInstallResolutionMock).toHaveBeenCalledTimes(1);
-      expect(fetchClawHubSkillInstallResolutionMock).toHaveBeenCalledWith({
-        slug: "apple-notes",
-        baseUrl: undefined,
-      });
-      expect(results).toEqual([
-        expect.objectContaining({
-          ok: true,
-          slug: "apple-notes",
-          previousVersion: null,
-          version: "1.0.0",
-          targetDir: path.join(workspaceDir, "skills", "apple-notes"),
-        }),
-      ]);
+      expect(results).toEqual([]);
+      expect(fetchClawHubSkillInstallResolutionMock).not.toHaveBeenCalled();
+      expect(installPackageDirMock).not.toHaveBeenCalled();
     });
 
-    it("installs untracked legacy bundled skill slugs when requested explicitly", async () => {
+    it("rejects untracked bare legacy bundled skill slugs when requested explicitly", async () => {
       const workspaceDir = await tempDirs.make("openclaw-legacy-bundled-single-update-");
-      fetchClawHubSkillInstallResolutionMock.mockResolvedValueOnce({
-        ok: true,
-        slug: "apple-reminders",
-        installKind: "archive",
-        archive: {
-          version: "1.0.0",
-          downloadUrl: "https://clawhub.ai/api/v1/download?slug=apple-reminders&version=1.0.0",
-        },
-      });
-      installPackageDirMock.mockResolvedValueOnce({
-        ok: true,
-        targetDir: path.join(workspaceDir, "skills", "apple-reminders"),
-      });
 
       const results = await updateSkillsFromClawHub({
         workspaceDir,
         slug: "apple-reminders",
       });
 
-      expect(fetchClawHubSkillInstallResolutionMock).toHaveBeenCalledWith({
-        slug: "apple-reminders",
-        baseUrl: undefined,
-      });
       expect(results).toEqual([
-        expect.objectContaining({
-          ok: true,
-          slug: "apple-reminders",
-          previousVersion: null,
-          version: "1.0.0",
-          targetDir: path.join(workspaceDir, "skills", "apple-reminders"),
-        }),
+        {
+          ok: false,
+          error: 'Skill "apple-reminders" is not tracked as a ClawHub install.',
+        },
       ]);
+      expect(fetchClawHubSkillInstallResolutionMock).not.toHaveBeenCalled();
+      expect(installPackageDirMock).not.toHaveBeenCalled();
     });
 
     it("preserves owner-qualified refs for untracked legacy update installs", async () => {
@@ -1282,7 +1217,7 @@ describe("skills-clawhub", () => {
       ]);
     });
 
-    it("does not replace existing untracked directories during legacy update bootstrap", async () => {
+    it("does not replace existing untracked directories during owner-qualified legacy bootstrap", async () => {
       const workspaceDir = await tempDirs.make("openclaw-legacy-existing-untracked-");
       const skillDir = path.join(workspaceDir, "skills", "apple-notes");
       await fs.mkdir(skillDir, { recursive: true });
@@ -1291,13 +1226,7 @@ describe("skills-clawhub", () => {
 
       const results = await updateSkillsFromClawHub({
         workspaceDir,
-        config: {
-          agents: {
-            defaults: {
-              skills: ["apple-notes"],
-            },
-          },
-        },
+        slug: "@steipete/apple-notes",
       });
 
       expect(fetchClawHubSkillInstallResolutionMock).not.toHaveBeenCalled();
