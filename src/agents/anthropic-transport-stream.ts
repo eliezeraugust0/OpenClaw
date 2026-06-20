@@ -59,7 +59,25 @@ import {
   sanitizeTransportPayloadText,
 } from "./transport-stream-shared.js";
 
-const CLAUDE_CODE_VERSION = "2.1.75";
+const FALLBACK_CLAUDE_CODE_VERSION = "2.1.75";
+
+function resolveClaudeCodeVersion(): string {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const nodeModule = require("node:module") as typeof import("node:module");
+    const localRequire = nodeModule.createRequire(import.meta.url);
+    const pkgPath = localRequire.resolve("@anthropic-ai/claude-code/package.json");
+    const pkg = localRequire(pkgPath) as { version?: string };
+    if (typeof pkg.version === "string" && pkg.version.length > 0) {
+      return pkg.version;
+    }
+  } catch {
+    // Package not resolvable.
+  }
+  return FALLBACK_CLAUDE_CODE_VERSION;
+}
+
+const CLAUDE_CODE_VERSION = resolveClaudeCodeVersion();
 const CLAUDE_CODE_TOOLS = [
   "Read",
   "Write",
