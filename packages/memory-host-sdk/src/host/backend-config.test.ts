@@ -166,6 +166,44 @@ describe("resolveMemoryBackendConfig", () => {
     expect(requireQmdConfig(resolved).command).toBe("/Applications/QMD Tools/qmd");
   });
 
+  it("repairs windows paths whose backslashes were stripped by json parsing", () => {
+    // FIX #92302: When a user writes a Windows path with single backslashes
+    // in a JSON config file, JSON parsing strips them because \\ is an escape
+    // character.  The resulting drive-relative path C:Users... is not
+    // path.isAbsolute on Windows and would be joined with workspaceDir.
+    //
+    // The test uses simple strings to simulate post-JSON-parse corruption:
+    // "C:\\Tools\\qmd.js" with single backslashes becomes "C:Toolsqmd.js".
+    const cfg = {
+      agents: { defaults: { workspace: "/workspace/root" } },
+      memory: {
+        backend: "qmd",
+        qmd: {
+          command: "C:Toolsqmd.js",
+          paths: [
+            {
+              path: "C:MyDriveVault",
+              name: "vault-1",
+              pattern: "**/*.md",
+            },
+          ],
+        },
+      },
+    } as OpenClawConfig;
+    const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" });
+    const qmd = requireQmdConfig(resolved);
+    // The repaired path must NOT be joined with workspaceDir.
+    expect(qmd.command).not.toContain("/workspace/root");
+    expect(qmd.command).toContain(":\\");
+    const vault = requireQmdCollection(resolved, "vault-1");
+    expect(vault.path).not.toContain("/workspace/root");
+    expect(vault.path).toContain(":\\");
+    if (process.platform === "win32") {
+      expect(path.isAbsolute(qmd.command)).toBe(true);
+      expect(path.isAbsolute(vault.path)).toBe(true);
+    }
+  });
+
   it("resolves custom paths relative to workspace", () => {
     const cfg = {
       agents: {
