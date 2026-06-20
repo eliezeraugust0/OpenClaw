@@ -71,9 +71,6 @@ export type RestartSentinelFormatOptions = {
   state?: "pending" | "completed";
 };
 
-export const DEFAULT_RESTART_SUCCESS_CONTINUATION_MESSAGE =
-  "The gateway restart completed successfully. Tell the user OpenClaw restarted successfully and continue any pending work.";
-
 const SENTINEL_FILENAME = "restart-sentinel.json";
 
 export function formatDoctorNonInteractiveHint(
@@ -203,27 +200,6 @@ export async function readRestartSentinel(
   } catch {
     return null;
   }
-}
-
-export async function hasRestartSentinel(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
-  try {
-    await fs.access(resolveRestartSentinelPath(env));
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function consumeRestartSentinel(
-  env: NodeJS.ProcessEnv = process.env,
-): Promise<RestartSentinel | null> {
-  const filePath = resolveRestartSentinelPath(env);
-  const parsed = await readRestartSentinel(env);
-  if (!parsed) {
-    return null;
-  }
-  await removeRestartSentinelFile(filePath);
-  return parsed;
 }
 
 export function formatRestartSentinelMessage(
