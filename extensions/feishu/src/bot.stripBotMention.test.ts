@@ -28,15 +28,15 @@ describe("normalizeMentions (via parseFeishuMessageEvent)", () => {
     expect(ctx.content).toBe("hello world");
   });
 
-  it("strips bot mention in p2p (addressing prefix, not semantic content)", () => {
+  it("preserves bot mention as <at> tag in p2p (multi-bot #72504)", () => {
     const ctx = parseFeishuMessageEvent(
       makeEvent("@_bot_1 hello", [{ key: "@_bot_1", name: "Bot", id: { open_id: "ou_bot" } }]),
       BOT_OPEN_ID,
     );
-    expect(ctx.content).toBe("hello");
+    expect(ctx.content).toBe('<at user_id="ou_bot">Bot</at> hello');
   });
 
-  it("strips bot mention in group so slash commands work (#35994)", () => {
+  it("preserves bot mention as <at> tag in group (slash command detection unaffected, #35994)", () => {
     const ctx = parseFeishuMessageEvent(
       makeEvent(
         "@_bot_1 hello",
@@ -45,10 +45,10 @@ describe("normalizeMentions (via parseFeishuMessageEvent)", () => {
       ),
       BOT_OPEN_ID,
     );
-    expect(ctx.content).toBe("hello");
+    expect(ctx.content).toBe('<at user_id="ou_bot">Bot</at> hello');
   });
 
-  it("strips bot mention in group preserving slash command prefix (#35994)", () => {
+  it("preserves bot mention before slash command prefix in group (#35994)", () => {
     const ctx = parseFeishuMessageEvent(
       makeEvent(
         "@_bot_1 /model",
@@ -57,10 +57,11 @@ describe("normalizeMentions (via parseFeishuMessageEvent)", () => {
       ),
       BOT_OPEN_ID,
     );
-    expect(ctx.content).toBe("/model");
+    // Bot mention is preserved; command probe normalizes via normalizeFeishuCommandProbeBody
+    expect(ctx.content).toBe('<at user_id="ou_bot">Bot</at> /model');
   });
 
-  it("strips bot mention but normalizes other mentions in p2p (mention-forward)", () => {
+  it("preserves bot mention and normalizes other mentions in p2p (mention-forward)", () => {
     const ctx = parseFeishuMessageEvent(
       makeEvent("@_bot_1 @_user_alice hello", [
         { key: "@_bot_1", name: "Bot", id: { open_id: "ou_bot" } },
@@ -68,7 +69,27 @@ describe("normalizeMentions (via parseFeishuMessageEvent)", () => {
       ]),
       BOT_OPEN_ID,
     );
-    expect(ctx.content).toBe('<at user_id="ou_alice">Alice</at> hello');
+    expect(ctx.content).toBe(
+      '<at user_id="ou_bot">Bot</at> <at user_id="ou_alice">Alice</at> hello',
+    );
+  });
+
+  it("preserves all bot mentions in multi-bot group chat (#72504)", () => {
+    const ctx = parseFeishuMessageEvent(
+      makeEvent(
+        "@_bot_1 @_bot_2 check status",
+        [
+          { key: "@_bot_1", name: "Bot One", id: { open_id: "ou_bot" } },
+          { key: "@_bot_2", name: "Bot Two", id: { open_id: "ou_bot_2" } },
+        ],
+        "group",
+      ),
+      BOT_OPEN_ID,
+    );
+    // Both mentions preserved — each bot sees all mentions in the content
+    expect(ctx.content).toBe(
+      '<at user_id="ou_bot">Bot One</at> <at user_id="ou_bot_2">Bot Two</at> check status',
+    );
   });
 
   it("falls back to @name when open_id is absent", () => {
