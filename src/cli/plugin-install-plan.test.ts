@@ -170,6 +170,21 @@ describe("plugin install plan helpers", () => {
     });
   });
 
+  it("does not trust npm installs for ClawHub-only official external packages", () => {
+    const findOfficialExternalPackage = vi.fn().mockReturnValue({
+      pluginId: "sherpa-onnx-tts",
+      clawhubSpec: "clawhub:@openclaw/sherpa-onnx-tts",
+    });
+
+    const result = resolveOfficialExternalNpmPackageTrust({
+      npmSpec: "@openclaw/sherpa-onnx-tts",
+      findOfficialExternalPackage,
+    });
+
+    expect(findOfficialExternalPackage).toHaveBeenCalledWith("@openclaw/sherpa-onnx-tts");
+    expect(result).toBeNull();
+  });
+
   it("does not trust npm package names outside the official external catalog", () => {
     const findOfficialExternalPackage = vi.fn();
 

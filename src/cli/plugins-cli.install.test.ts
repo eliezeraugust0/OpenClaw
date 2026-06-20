@@ -1758,6 +1758,27 @@ describe("plugins cli install", () => {
     expect(installPluginFromClawHub).not.toHaveBeenCalled();
   });
 
+  it("does not mark explicit npm installs for ClawHub-only official plugins as trusted", async () => {
+    const cfg = createEmptyPluginConfig();
+    const enabledCfg = createEnabledPluginConfig("sherpa-onnx-tts");
+
+    loadConfig.mockReturnValue(cfg);
+    installPluginFromNpmSpec.mockResolvedValue(createNpmPluginInstallResult("sherpa-onnx-tts"));
+    enablePluginInConfig.mockReturnValue({ config: enabledCfg });
+    recordPluginInstall.mockReturnValue(enabledCfg);
+    applyExclusiveSlotSelection.mockReturnValue({
+      config: enabledCfg,
+      warnings: [],
+    });
+
+    await runPluginsCommand(["plugins", "install", "npm:@openclaw/sherpa-onnx-tts"]);
+
+    expect(npmInstallCall().spec).toBe("@openclaw/sherpa-onnx-tts");
+    expect(npmInstallCall().expectedPluginId).toBeUndefined();
+    expect(npmInstallCall().trustedSourceLinkedOfficialInstall).toBeUndefined();
+    expect(installPluginFromClawHub).not.toHaveBeenCalled();
+  });
+
   it("marks scoped official npm package installs as trusted", async () => {
     const cfg = createEmptyPluginConfig();
     const enabledCfg = createEnabledPluginConfig("discord");

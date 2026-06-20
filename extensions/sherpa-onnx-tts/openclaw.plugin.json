@@ -6,6 +6,9 @@
   "name": "Sherpa ONNX TTS",
   "description": "Offline local text-to-speech using sherpa-onnx.",
   "skills": ["./skills"],
+  "contracts": {
+    "speechProviders": ["sherpa-onnx-tts", "sherpa"]
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,

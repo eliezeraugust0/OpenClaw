@@ -14,6 +14,7 @@ Offline local text-to-speech using sherpa-onnx.
 - Package: `@openclaw/sherpa-onnx-tts`
 - Install route: ClawHub: `clawhub:@openclaw/sherpa-onnx-tts`
 
-## Surface
+## Surfaces
 
-skills
+- speech provider: `sherpa-onnx-tts` (`sherpa` alias)
+- skills

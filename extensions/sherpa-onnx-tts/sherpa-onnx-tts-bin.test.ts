@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { createTempDirTracker } from "../../test/helpers/temp-dir.js";
 
 describe("sherpa-onnx-tts plugin skill bin script", () => {
+  const tempDirs = createTempDirTracker();
   const cases = [
     {
       name: "OPENCLAW_STATE_DIR before config and home overrides",
@@ -32,8 +33,12 @@ describe("sherpa-onnx-tts plugin skill bin script", () => {
     },
   ];
 
+  afterEach(() => {
+    tempDirs.cleanup();
+  });
+
   it.each(cases)("loads as ESM and resolves $name", ({ configDir, env }) => {
-    const root = mkdtempSync(path.join(os.tmpdir(), "openclaw-sherpa-tts-test-"));
+    const root = tempDirs.make("openclaw-sherpa-tts-test-");
     const scriptPath = path.resolve(
       process.cwd(),
       "extensions",
@@ -43,34 +48,30 @@ describe("sherpa-onnx-tts plugin skill bin script", () => {
       "bin",
       "sherpa-onnx-tts",
     );
-    try {
-      const toolsDir = path.join(configDir(root), "tools", "sherpa-onnx-tts");
-      const modelDir = path.join(toolsDir, "models", "vits-piper-en_US-lessac-high");
-      mkdirSync(path.join(modelDir, "espeak-ng-data"), { recursive: true });
-      writeFileSync(path.join(modelDir, "model.onnx"), "");
-      writeFileSync(path.join(modelDir, "tokens.txt"), "");
+    const toolsDir = path.join(configDir(root), "tools", "sherpa-onnx-tts");
+    const modelDir = path.join(toolsDir, "models", "vits-piper-en_US-lessac-high");
+    mkdirSync(path.join(modelDir, "espeak-ng-data"), { recursive: true });
+    writeFileSync(path.join(modelDir, "model.onnx"), "");
+    writeFileSync(path.join(modelDir, "tokens.txt"), "");
 
-      const childEnv = {
-        ...process.env,
-        OPENCLAW_STATE_DIR: "",
-        OPENCLAW_CONFIG_PATH: "",
-        OPENCLAW_HOME: "",
-        SHERPA_ONNX_RUNTIME_DIR: "",
-        SHERPA_ONNX_MODEL_DIR: "",
-      };
-      Object.assign(childEnv, env(root));
-      const result = spawnSync(process.execPath, [scriptPath], {
-        encoding: "utf8",
-        env: childEnv,
-      });
+    const childEnv = {
+      ...process.env,
+      OPENCLAW_STATE_DIR: "",
+      OPENCLAW_CONFIG_PATH: "",
+      OPENCLAW_HOME: "",
+      SHERPA_ONNX_RUNTIME_DIR: "",
+      SHERPA_ONNX_MODEL_DIR: "",
+    };
+    Object.assign(childEnv, env(root));
+    const result = spawnSync(process.execPath, [scriptPath, "hello"], {
+      encoding: "utf8",
+      env: childEnv,
+    });
 
-      expect(result.status).toBe(1);
-      const binaryName =
-        process.platform === "win32" ? "sherpa-onnx-offline-tts.exe" : "sherpa-onnx-offline-tts";
-      const binaryPath = path.join(toolsDir, "runtime", "bin", binaryName);
-      expect(result.stderr).toContain(`TTS binary not found: ${binaryPath}`);
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
+    expect(result.status).toBe(1);
+    const binaryName =
+      process.platform === "win32" ? "sherpa-onnx-offline-tts.exe" : "sherpa-onnx-offline-tts";
+    const binaryPath = path.join(toolsDir, "runtime", "bin", binaryName);
+    expect(result.stderr).toContain(`TTS binary not found: ${binaryPath}`);
   });
 });

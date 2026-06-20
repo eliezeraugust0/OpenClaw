@@ -160,8 +160,11 @@ export function resolveOfficialExternalNpmPackageTrust(params: {
     return null;
   }
   const catalogSpec = entry.npmSpec?.trim();
-  const catalogPackageName = catalogSpec ? parseRegistryNpmSpec(catalogSpec)?.name : undefined;
-  if (catalogPackageName && catalogPackageName !== parsed.name) {
+  if (!catalogSpec) {
+    return null;
+  }
+  const catalogPackageName = parseRegistryNpmSpec(catalogSpec)?.name;
+  if (catalogPackageName !== parsed.name) {
     return null;
   }
   return {

@@ -194,6 +194,19 @@ vi.mock("../agents/agent-scope.js", () => ({
 }));
 
 vi.mock("../skills/lifecycle/clawhub.js", () => ({
+  collectConfiguredLegacyBundledClawHubSkillSlugs: (config: {
+    agents?: { defaults?: { skills?: string[] }; list?: Array<{ skills?: string[] }> };
+    skills?: { allowBundled?: string[]; entries?: Record<string, unknown> };
+  }) => {
+    const known = new Set(["apple-notes", "apple-reminders", "things-mac"]);
+    const values = [
+      ...(config?.agents?.defaults?.skills ?? []),
+      ...(config?.agents?.list ?? []).flatMap((agent) => agent.skills ?? []),
+      ...(config?.skills?.allowBundled ?? []),
+      ...Object.keys(config?.skills?.entries ?? {}),
+    ];
+    return new Set(values.filter((value) => known.has(value)));
+  },
   searchSkillsFromClawHub: (...args: unknown[]) => mocks.searchSkillsFromClawHubMock(...args),
   installSkillFromClawHub: (...args: unknown[]) => mocks.installSkillFromClawHubMock(...args),
   updateSkillsFromClawHub: (...args: unknown[]) => mocks.updateSkillsFromClawHubMock(...args),
@@ -688,6 +701,45 @@ describe("skills cli commands", () => {
     expect(runtimeErrors).toStrictEqual([]);
   });
 
+  it("updates configured legacy bundled skills when no ClawHub lock entries exist", async () => {
+    loadConfigMock.mockReturnValueOnce({
+      agents: {
+        defaults: {
+          skills: ["apple-notes"],
+        },
+      },
+    });
+    readTrackedClawHubSkillSlugsMock.mockResolvedValue([]);
+    updateSkillsFromClawHubMock.mockResolvedValue([
+      {
+        ok: true,
+        slug: "apple-notes",
+        previousVersion: null,
+        version: "1.0.0",
+        changed: true,
+        targetDir: "/tmp/workspace/skills/apple-notes",
+      },
+    ]);
+
+    await runCommand(["skills", "update", "--all"]);
+
+    expect(readTrackedClawHubSkillSlugsMock).toHaveBeenCalledWith("/tmp/workspace");
+    expect(updateSkillsFromClawHubMock).toHaveBeenCalledWith({
+      workspaceDir: "/tmp/workspace",
+      agentId: "main",
+      slug: undefined,
+      logger: expect.any(Object),
+      config: {
+        agents: {
+          defaults: {
+            skills: ["apple-notes"],
+          },
+        },
+      },
+    });
+    expect(runtimeLogs).toContain("Updated apple-notes: unknown -> 1.0.0");
+  });
+
   it("passes --force-install through for ClawHub skill updates", async () => {
     readTrackedClawHubSkillSlugsMock.mockResolvedValue(["calendar"]);
     updateSkillsFromClawHubMock.mockResolvedValue([
@@ -791,6 +843,7 @@ describe("skills cli commands", () => {
       workspaceDir: "/tmp/openclaw-config",
       slug: undefined,
       logger: expect.any(Object),
+      config: {},
     });
   });
 
@@ -817,6 +870,7 @@ describe("skills cli commands", () => {
       workspaceDir: "/tmp/openclaw-config",
       slug: "calendar",
       logger: expect.any(Object),
+      config: {},
     });
   });
 

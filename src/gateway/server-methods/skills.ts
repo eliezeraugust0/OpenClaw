@@ -656,6 +656,7 @@ export const skillsHandlers: GatewayRequestHandlers = {
       }
       const results = await updateSkillsFromClawHub({
         workspaceDir: resolved.workspaceDir,
+        agentId: resolved.agentId,
         slug: p.slug,
         config: resolved.cfg,
       });
