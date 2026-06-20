@@ -167,6 +167,13 @@ The model uses `skill_workshop`:
 action: create | update | revise | list | inspect | apply | reject | quarantine
 ```
 
+Use `action=create` only for a new workspace skill. The built-in agent tool
+rejects create calls, and revisions to pending create proposals, when the
+proposed markdown references an existing workspace skill path such as
+`skills/<name>/SKILL.md` or `skills/<name>/scripts/...`. Use `action=update`
+with `skill_name` for that existing skill. Split multi-skill changes into one
+update proposal per live skill.
+
 Agents must use `skill_workshop` for generated skill work. They must not create
 or change proposal files through `write`, `edit`, `exec`, shell commands, or
 direct filesystem operations.
