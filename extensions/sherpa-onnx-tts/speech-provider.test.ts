@@ -1,5 +1,4 @@
 // Sherpa ONNX TTS tests cover the plugin-owned speech provider wrapper.
-import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,17 +6,16 @@ import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
 import { withTempDir } from "openclaw/plugin-sdk/test-env";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const spawnMock = vi.hoisted(() => vi.fn());
 const runFfmpegMock = vi.hoisted(() => vi.fn<(args: string[]) => Promise<string | void>>());
+const runCommandWithTimeoutMock = vi.hoisted(() => vi.fn());
 const logDebugMock = vi.hoisted(() => vi.fn());
-
-vi.mock("node:child_process", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("node:child_process")>()),
-  spawn: spawnMock,
-}));
 
 vi.mock("openclaw/plugin-sdk/media-runtime", () => ({
   runFfmpeg: runFfmpegMock,
+}));
+
+vi.mock("openclaw/plugin-sdk/process-runtime", () => ({
+  runCommandWithTimeout: runCommandWithTimeoutMock,
 }));
 
 vi.mock("openclaw/plugin-sdk/runtime-env", () => ({
@@ -79,32 +77,28 @@ function defaultModelDir(stateDir: string): string {
   return path.join(stateDir, "tools", "sherpa-onnx-tts", "models", "vits-piper-en_US-lessac-high");
 }
 
-function installSuccessfulSpawn() {
-  spawnMock.mockImplementation((_cmd: string, args: string[]) => {
+function installSuccessfulCommand() {
+  runCommandWithTimeoutMock.mockImplementation(async (args: string[]) => {
     const outputIndex = args.indexOf("--output");
     const outputPath = outputIndex >= 0 ? args[outputIndex + 1] : undefined;
-    const proc = new EventEmitter() as EventEmitter & {
-      stderr: EventEmitter;
-      stdout: EventEmitter;
-      kill: ReturnType<typeof vi.fn>;
+    if (outputPath) {
+      writeFileSync(outputPath, Buffer.from("wav-audio"));
+    }
+    return {
+      stdout: "",
+      stderr: "",
+      code: 0,
+      signal: null,
+      killed: false,
+      termination: "exit",
     };
-    proc.stderr = new EventEmitter();
-    proc.stdout = new EventEmitter();
-    proc.kill = vi.fn();
-    queueMicrotask(() => {
-      if (outputPath) {
-        writeFileSync(outputPath, Buffer.from("wav-audio"));
-      }
-      proc.emit("close", 0);
-    });
-    return proc;
   });
 }
 
-function requireSpawnArgs(): string[] {
-  const args = spawnMock.mock.calls[0]?.[1] as string[] | undefined;
+function requireCommandArgs(): string[] {
+  const args = runCommandWithTimeoutMock.mock.calls[0]?.[0] as string[] | undefined;
   if (!args) {
-    throw new Error("expected spawn args");
+    throw new Error("expected command args");
   }
   return args;
 }
@@ -120,7 +114,7 @@ describe("buildSherpaOnnxSpeechProvider", () => {
   const provider = buildSherpaOnnxSpeechProvider();
 
   beforeEach(() => {
-    spawnMock.mockReset();
+    runCommandWithTimeoutMock.mockReset();
     runFfmpegMock.mockImplementation(async (args) => {
       const outputPath = args.at(-1);
       if (typeof outputPath !== "string") {
@@ -286,7 +280,7 @@ describe("buildSherpaOnnxSpeechProvider", () => {
   });
 
   it("synthesizes WAV output through the plugin wrapper", async () => {
-    installSuccessfulSpawn();
+    installSuccessfulCommand();
 
     const result = await provider.synthesize({
       text: "hello world",
@@ -297,9 +291,10 @@ describe("buildSherpaOnnxSpeechProvider", () => {
       target: "audio-file",
     });
 
-    expect(spawnMock.mock.calls[0]?.[0]).toBe(process.execPath);
-    expectArgsContainSequence(requireSpawnArgs(), ["--runtime-dir", "/runtime"]);
-    expectArgsContainSequence(requireSpawnArgs(), ["--model-dir", "/model"]);
+    expect(requireCommandArgs()[0]).toBe(process.execPath);
+    expectArgsContainSequence(requireCommandArgs(), ["--runtime-dir", "/runtime"]);
+    expectArgsContainSequence(requireCommandArgs(), ["--model-dir", "/model"]);
+    expectArgsContainSequence(requireCommandArgs(), ["--text", "hello world"]);
     expect(result).toEqual({
       audioBuffer: Buffer.from("wav-audio"),
       outputFormat: "wav",
@@ -311,48 +306,115 @@ describe("buildSherpaOnnxSpeechProvider", () => {
     expect(logDebugMock).not.toHaveBeenCalledWith(expect.stringContaining("hello world"));
   });
 
-  it("uses the request timeout when provider config does not override it", async () => {
-    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-    installSuccessfulSpawn();
+  it("passes option-looking speech through the explicit text flag", async () => {
+    installSuccessfulCommand();
 
-    try {
-      await provider.synthesize({
+    await provider.synthesize({
+      text: "--runtime-dir",
+      cfg: TEST_CFG,
+      providerConfig: {},
+      providerOverrides: {},
+      timeoutMs: 1000,
+      target: "audio-file",
+    });
+
+    expectArgsContainSequence(requireCommandArgs(), ["--text", "--runtime-dir"]);
+  });
+
+  it("uses the request timeout when provider config does not override it", async () => {
+    installSuccessfulCommand();
+
+    await provider.synthesize({
+      text: "slow reply",
+      cfg: TEST_CFG,
+      providerConfig: {},
+      providerOverrides: {},
+      timeoutMs: 25,
+      target: "audio-file",
+    });
+
+    expect(runCommandWithTimeoutMock.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({ timeoutMs: 25 }),
+    );
+  });
+
+  it("requests process-tree termination for wrapper timeouts", async () => {
+    installSuccessfulCommand();
+
+    await provider.synthesize({
+      text: "slow reply",
+      cfg: TEST_CFG,
+      providerConfig: {},
+      providerOverrides: {},
+      timeoutMs: 25,
+      target: "audio-file",
+    });
+
+    expect(runCommandWithTimeoutMock).toHaveBeenCalledWith(
+      expect.any(Array),
+      expect.objectContaining({
+        killProcessTree: true,
+        timeoutMs: 25,
+      }),
+    );
+  });
+
+  it("reports wrapper timeouts from the process runner", async () => {
+    runCommandWithTimeoutMock.mockResolvedValue({
+      stdout: "",
+      stderr: "",
+      code: 124,
+      signal: "SIGTERM",
+      killed: true,
+      termination: "timeout",
+    });
+
+    await expect(
+      provider.synthesize({
         text: "slow reply",
         cfg: TEST_CFG,
         providerConfig: {},
         providerOverrides: {},
         timeoutMs: 25,
         target: "audio-file",
-      });
+      }),
+    ).rejects.toThrow("Sherpa ONNX TTS timed out after 25ms");
+  });
 
-      expect(setTimeoutSpy.mock.calls.some(([, timeoutMs]) => timeoutMs === 25)).toBe(true);
-    } finally {
-      setTimeoutSpy.mockRestore();
-    }
+  it("reports wrapper launch failures with provider context", async () => {
+    runCommandWithTimeoutMock.mockRejectedValue(new Error("spawn failed"));
+
+    await expect(
+      provider.synthesize({
+        text: "hello",
+        cfg: TEST_CFG,
+        providerConfig: {},
+        providerOverrides: {},
+        timeoutMs: 1000,
+        target: "audio-file",
+      }),
+    ).rejects.toThrow("Sherpa ONNX TTS failed: spawn failed");
   });
 
   it("lets provider config override the request timeout", async () => {
-    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
-    installSuccessfulSpawn();
+    installSuccessfulCommand();
 
-    try {
-      await provider.synthesize({
-        text: "slow reply",
-        cfg: TEST_CFG,
-        providerConfig: { timeoutMs: 40 },
-        providerOverrides: {},
-        timeoutMs: 25,
-        target: "audio-file",
-      });
+    await provider.synthesize({
+      text: "slow reply",
+      cfg: TEST_CFG,
+      providerConfig: { timeoutMs: 40 },
+      providerOverrides: {},
+      timeoutMs: 25,
+      target: "audio-file",
+    });
 
-      expect(setTimeoutSpy.mock.calls.some(([, timeoutMs]) => timeoutMs === 40)).toBe(true);
-    } finally {
-      setTimeoutSpy.mockRestore();
-    }
+    expect(runCommandWithTimeoutMock.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({ timeoutMs: 40 }),
+    );
   });
 
   it("converts wrapper output for voice-note targets", async () => {
-    installSuccessfulSpawn();
+    installSuccessfulCommand();
 
     const result = await provider.synthesize({
       text: "voice note",
@@ -378,7 +440,7 @@ describe("buildSherpaOnnxSpeechProvider", () => {
   });
 
   it("converts wrapper output to raw telephony PCM", async () => {
-    installSuccessfulSpawn();
+    installSuccessfulCommand();
 
     const result = await provider.synthesizeTelephony?.({
       text: "phone reply",

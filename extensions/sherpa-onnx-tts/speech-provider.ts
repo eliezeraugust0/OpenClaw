@@ -1,10 +1,10 @@
 // Sherpa ONNX TTS provider wraps the plugin-owned offline CLI helper.
-import { spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runFfmpeg } from "openclaw/plugin-sdk/media-runtime";
+import { runCommandWithTimeout } from "openclaw/plugin-sdk/process-runtime";
 import { createSubsystemLogger } from "openclaw/plugin-sdk/runtime-env";
 import { writeExternalFileWithinRoot } from "openclaw/plugin-sdk/security-runtime";
 import type {
@@ -233,38 +233,24 @@ async function runSherpaWrapper(params: {
       args.push(flag, value);
     }
   }
-  args.push(text);
+  args.push("--text", text);
 
-  await new Promise<void>((resolve, reject) => {
-    const env = config.env ? { ...process.env, ...config.env } : process.env;
-    const proc = spawn(process.execPath, args, { env, stdio: ["ignore", "pipe", "pipe"] });
-    const stderrChunks: Buffer[] = [];
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      proc.kill();
-      setTimeout(() => proc.kill("SIGKILL"), 5000).unref();
-    }, params.timeoutMs);
-
-    proc.stderr.on("data", (chunk) => stderrChunks.push(chunk));
-    proc.on("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(`Sherpa ONNX TTS failed: ${err.message}`));
-    });
-    proc.on("close", (code) => {
-      clearTimeout(timer);
-      if (timedOut) {
-        reject(new Error(`Sherpa ONNX TTS timed out after ${params.timeoutMs}ms`));
-        return;
-      }
-      if (code !== 0) {
-        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
-        reject(new Error(`Sherpa ONNX TTS exit ${code}: ${stderr}`));
-        return;
-      }
-      resolve();
-    });
+  const result = await runCommandWithTimeout([process.execPath, ...args], {
+    env: config.env,
+    killProcessTree: true,
+    timeoutMs: params.timeoutMs,
+  }).catch((err: unknown) => {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new Error(`Sherpa ONNX TTS failed: ${message}`, { cause: err });
   });
+  if (result.termination === "timeout") {
+    throw new Error(`Sherpa ONNX TTS timed out after ${params.timeoutMs}ms`);
+  }
+  if (result.code !== 0) {
+    throw new Error(
+      `Sherpa ONNX TTS exit ${result.code ?? result.signal ?? "unknown"}: ${result.stderr.trim()}`,
+    );
+  }
 }
 
 async function convertAudio(
