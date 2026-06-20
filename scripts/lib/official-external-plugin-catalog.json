@@ -483,6 +483,23 @@
       }
     },
     {
+      "name": "@openclaw/sherpa-onnx-tts",
+      "description": "Offline Sherpa ONNX text-to-speech skill plugin",
+      "source": "official",
+      "kind": "plugin",
+      "openclaw": {
+        "plugin": {
+          "id": "sherpa-onnx-tts",
+          "label": "Sherpa ONNX TTS"
+        },
+        "install": {
+          "clawhubSpec": "clawhub:@openclaw/sherpa-onnx-tts",
+          "defaultChoice": "clawhub",
+          "minHostVersion": ">=2026.6.8"
+        }
+      }
+    },
+    {
       "name": "@openclaw/tokenjuice",
       "description": "OpenClaw tokenjuice exec output compaction plugin",
       "source": "official",
