@@ -33,6 +33,7 @@ import { wrapToolWithAbortSignal } from "./agent-tools.abort.js";
 import {
   isToolWrappedWithBeforeToolCallHook,
   rewrapToolWithBeforeToolCallHook,
+  type HookContext,
   type ToolOutcomeObserver,
   wrapToolWithBeforeToolCallHook,
 } from "./agent-tools.before-tool-call.js";
@@ -475,6 +476,8 @@ export function createOpenClawCodingTools(options?: {
   abortSignal?: AbortSignal;
   /** Disable hook-owned diagnostics when an outer runtime owns tool diagnostics. */
   emitBeforeToolCallDiagnostics?: boolean;
+  /** Shared before_tool_call context for callers that need same-run context mutation. */
+  beforeToolCallHookContext?: HookContext;
   /**
    * Provider of the currently selected model (used for provider-specific tool quirks).
    * Example: "anthropic", "openai", "google", "openai".
@@ -1213,28 +1216,32 @@ export function createOpenClawCodingTools(options?: {
     }),
   );
   options?.recordToolPrepStage?.("schema-normalization");
+  const loopDetection = resolveToolLoopDetectionConfig({ cfg: options?.config, agentId });
   const turnSourceChannel = options?.messageChannel ?? options?.messageProvider;
   const turnSourceTo = options?.currentMessagingTarget ?? options?.currentChannelId;
   const hookContext = {
-    agentId,
+    ...options?.beforeToolCallHookContext,
+    ...(agentId ? { agentId } : {}),
     ...(options?.config ? { config: options.config } : {}),
-    cwd: codingRoot,
-    workspaceDir: workspaceRoot,
+    ...(codingRoot ? { cwd: codingRoot } : {}),
+    ...(workspaceRoot ? { workspaceDir: workspaceRoot } : {}),
     ...(options?.skillsSnapshot ? { skillsSnapshot: options.skillsSnapshot } : {}),
     ...(sandboxRoot && allowWorkspaceWrites
       ? { sandbox: { root: sandboxRoot, bridge: sandboxFsBridge! } }
       : {}),
-    sessionKey: options?.sessionKey,
-    sessionId: options?.sessionId,
-    runId: options?.runId,
-    channelId: options?.hookChannelId ?? options?.currentChannelId,
+    ...(options?.sessionKey ? { sessionKey: options.sessionKey } : {}),
+    ...(options?.sessionId ? { sessionId: options.sessionId } : {}),
+    ...(options?.runId ? { runId: options.runId } : {}),
+    ...((options?.hookChannelId ?? options?.currentChannelId)
+      ? { channelId: options.hookChannelId ?? options.currentChannelId }
+      : {}),
     ...(turnSourceChannel ? { turnSourceChannel } : {}),
     ...(turnSourceTo ? { turnSourceTo } : {}),
     ...(options?.agentAccountId ? { turnSourceAccountId: options.agentAccountId } : {}),
     ...(options?.currentThreadTs ? { turnSourceThreadId: options.currentThreadTs } : {}),
     ...(options?.trace ? { trace: options.trace } : {}),
-    loopDetection: resolveToolLoopDetectionConfig({ cfg: options?.config, agentId }),
-    onToolOutcome: options?.onToolOutcome,
+    ...(!("loopDetection" in (options?.beforeToolCallHookContext ?? {})) ? { loopDetection } : {}),
+    ...(options?.onToolOutcome ? { onToolOutcome: options.onToolOutcome } : {}),
     allocateToolOutcomeOrdinal: options?.allocateToolOutcomeOrdinal,
   };
   const hookOptions = { emitDiagnostics: options?.emitBeforeToolCallDiagnostics };

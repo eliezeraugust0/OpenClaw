@@ -105,7 +105,11 @@ import {
   toClientToolDefinitions,
   toToolDefinitions,
 } from "../../agent-tool-definition-adapter.js";
-import { recordStructuredReplayTrustForToolCall } from "../../agent-tools.before-tool-call.js";
+import {
+  rewrapToolWithBeforeToolCallHook,
+  recordStructuredReplayTrustForToolCall,
+} from "../../agent-tools.before-tool-call.js";
+import type { HookContext } from "../../agent-tools.before-tool-call.js";
 import {
   createOpenClawCodingTools,
   resolveProcessToolScopeKey,
@@ -224,6 +228,10 @@ import {
   buildEmptyExplicitToolAllowlistError,
   collectExplicitToolAllowlistSources,
 } from "../../tool-allowlist-guard.js";
+import {
+  detectToolHookExternalContentProvenance,
+  mergeToolHookExternalContentProvenance,
+} from "../../tool-hook-external-content.js";
 import { collectReplaySafeToolNames, isAgentToolReplaySafe } from "../../tool-replay-safety.js";
 import { filterRuntimeCompatibleTools } from "../../tool-schema-projection.js";
 import { logRuntimeToolSchemaQuarantine } from "../../tool-schema-quarantine.js";
@@ -1258,11 +1266,32 @@ export async function runEmbeddedAttempt(
         : undefined;
     const toolSearchTargetTranscriptProjections: ToolSearchTargetTranscriptProjection[] = [];
     const cronCreatorToolAllowlist: CronCreatorToolAllowlistEntry[] = [];
+    const initialToolHookExternalContent = detectToolHookExternalContentProvenance([params.prompt]);
+    const catalogToolHookContext: HookContext = {
+      agentId: sessionAgentId,
+      config: params.config,
+      cwd: effectiveCwd,
+      sessionKey: sandboxSessionKey,
+      sessionId: params.sessionId,
+      runId: params.runId,
+      channelId: params.currentChannelId,
+      trace: runTrace,
+      loopDetection: resolveToolLoopDetectionConfig({
+        cfg: params.config,
+        agentId: sessionAgentId,
+      }),
+      ...(initialToolHookExternalContent
+        ? { externalContent: initialToolHookExternalContent }
+        : {}),
+      onToolOutcome: params.onToolOutcome,
+      allocateToolOutcomeOrdinal: params.allocateToolOutcomeOrdinal,
+    };
     const toolsRaw = !shouldConstructTools
       ? []
       : (() => {
           const allTools = createOpenClawCodingTools({
             agentId: sessionAgentId,
+            beforeToolCallHookContext: catalogToolHookContext,
             ...buildEmbeddedAttemptToolRunContext({ ...params, trace: runTrace }),
             messageChannel: params.messageChannel,
             exec: {
@@ -1660,24 +1689,10 @@ export async function runEmbeddedAttempt(
       sessionKey: params.sessionKey,
       sessionId: params.sessionId,
     });
-    const uncompactedEffectiveTools = [...uncompactedToolSchemaProjection.tools];
+    const uncompactedEffectiveTools = uncompactedToolSchemaProjection.tools.map((tool) =>
+      rewrapToolWithBeforeToolCallHook(tool, catalogToolHookContext),
+    );
     let effectiveTools = uncompactedEffectiveTools;
-    const catalogToolHookContext = {
-      agentId: sessionAgentId,
-      config: params.config,
-      cwd: effectiveCwd,
-      sessionKey: sandboxSessionKey,
-      sessionId: params.sessionId,
-      runId: params.runId,
-      channelId: params.currentChannelId,
-      trace: runTrace,
-      loopDetection: resolveToolLoopDetectionConfig({
-        cfg: params.config,
-        agentId: sessionAgentId,
-      }),
-      onToolOutcome: params.onToolOutcome,
-      allocateToolOutcomeOrdinal: params.allocateToolOutcomeOrdinal,
-    };
     const codeModeTools = codeModeControlsEnabledForRun
       ? createCodeModeTools({
           config: params.config,
@@ -2397,6 +2412,11 @@ export async function runEmbeddedAttempt(
       if (clientToolNameConflicts.length > 0) {
         throw createClientToolNameConflictError(clientToolNameConflicts);
       }
+      const clientToolHookContext: HookContext = {
+        ...catalogToolHookContext,
+        config: toolSearchRuntimeConfig,
+        loopDetection: clientToolLoopDetection,
+      };
       let clientToolDefs = clientTools
         ? toClientToolDefinitions(
             clientTools,
@@ -2428,16 +2448,7 @@ export async function runEmbeddedAttempt(
                 }
               },
             },
-            {
-              agentId: sessionAgentId,
-              sessionKey: sandboxSessionKey,
-              config: toolSearchRuntimeConfig,
-              sessionId: params.sessionId,
-              runId: params.runId,
-              loopDetection: clientToolLoopDetection,
-              onToolOutcome: params.onToolOutcome,
-              allocateToolOutcomeOrdinal: params.allocateToolOutcomeOrdinal,
-            },
+            clientToolHookContext,
           )
         : [];
       const clientToolSearch = codeModeControlsEnabledForRun
@@ -3950,6 +3961,19 @@ export async function runEmbeddedAttempt(
         const promptBeforePromptBuildHooks = effectivePrompt;
         const promptBuildPrependContext = hookResult?.prependContext;
         const promptBuildAppendContext = hookResult?.appendContext;
+        const promptBuildExternalContent = detectToolHookExternalContentProvenance([
+          promptBuildPrependContext,
+          promptBuildAppendContext,
+          hookResult?.systemPrompt,
+          hookResult?.prependSystemContext,
+          hookResult?.appendSystemContext,
+        ]);
+        for (const toolHookContext of [catalogToolHookContext, clientToolHookContext]) {
+          toolHookContext.externalContent = mergeToolHookExternalContentProvenance(
+            toolHookContext.externalContent,
+            promptBuildExternalContent,
+          );
+        }
         const hasPromptBuildContext =
           Boolean(promptBuildPrependContext?.trim()) || Boolean(promptBuildAppendContext?.trim());
         {
