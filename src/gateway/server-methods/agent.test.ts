@@ -247,6 +247,7 @@ const makeContext = (): GatewayRequestContext =>
     logGateway: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     broadcastToConnIds: vi.fn(),
     getSessionEventSubscriberConnIds: () => new Set(),
+    getSessionMessageSubscriberConnIds: () => new Set(),
     getRuntimeConfig: () => mocks.loadConfigReturn,
   }) as unknown as GatewayRequestContext;
 
@@ -1938,6 +1939,7 @@ describe("gateway agent handler", () => {
           logGateway: { info: vi.fn(), error: vi.fn() },
           broadcastToConnIds,
           getSessionEventSubscriberConnIds: () => new Set(["conn-1"]),
+          getSessionMessageSubscriberConnIds: () => new Set(["conn-1"]),
           getRuntimeConfig: () => mocks.loadConfigReturn,
         } as unknown as GatewayRequestContext,
       },
@@ -2021,6 +2023,7 @@ describe("gateway agent handler", () => {
           logGateway: { info: vi.fn(), error: vi.fn() },
           broadcastToConnIds,
           getSessionEventSubscriberConnIds: () => new Set(["conn-1"]),
+          getSessionMessageSubscriberConnIds: () => new Set(["conn-1"]),
           getRuntimeConfig: () => mocks.loadConfigReturn,
         } as unknown as GatewayRequestContext,
       },
@@ -2416,6 +2419,7 @@ describe("gateway agent handler", () => {
           logGateway: { info: logInfo, error: vi.fn() },
           broadcastToConnIds: vi.fn(),
           getSessionEventSubscriberConnIds: () => new Set(),
+          getSessionMessageSubscriberConnIds: () => new Set(),
           getRuntimeConfig: () => mocks.loadConfigReturn,
         } as unknown as GatewayRequestContext,
       },
