@@ -28,7 +28,6 @@ import {
   getQQBotMediaDir,
   isLocalPath as isLocalFilePath,
   normalizePath,
-  resolveQQBotPayloadLocalFilePath,
 } from "../utils/platform.js";
 import { normalizeLowercaseStringOrEmpty, sanitizeFileName } from "../utils/string-normalize.js";
 import { audioFileToSilkBase64, shouldTranscodeVoice, waitForFile } from "./outbound-audio-port.js";
@@ -49,6 +48,7 @@ import {
   type DeliveryTarget,
 } from "./sender.js";
 import { parseTarget as coreParseTarget } from "./target-parser.js";
+import { resolveTrustedOutboundMediaPath } from "./trusted-media-path.js";
 
 /** Parse a qqbot target into a structured delivery target. */
 export function parseTarget(to: string): { type: "c2c" | "group" | "channel"; id: string } {
@@ -308,7 +308,9 @@ export function resolveOutboundMediaPath(
   }
   const candidatePath = resolveWorkspacePathCandidate(normalizedPath, options.workspaceDir);
 
-  const allowedPath = resolveQQBotPayloadLocalFilePath(candidatePath);
+  const allowedPath = resolveTrustedOutboundMediaPath(candidatePath, {
+    allowMissing: options.allowMissingLocalPath,
+  });
   if (allowedPath) {
     return { ok: true, mediaPath: allowedPath };
   }
@@ -556,7 +558,7 @@ async function sendVoiceFromLocal(
   // Re-check containment after the file appears to prevent symlink-race escapes.
   const extraLocalRoots = resolveOutboundMediaLocalRoots(ctx);
   const safeMediaPath =
-    resolveQQBotPayloadLocalFilePath(mediaPath) ??
+    resolveTrustedOutboundMediaPath(mediaPath) ??
     (extraLocalRoots ? resolveExistingPathWithinRoots(mediaPath, extraLocalRoots) : null);
   if (!safeMediaPath) {
     debugWarn(`sendVoice: blocked local voice path outside QQ Bot media storage`);
