@@ -33,6 +33,12 @@ openclaw skills install ./path/to/skill --as custom-name
 openclaw skills install <slug> --force
 openclaw skills install <slug> --agent <id>
 openclaw skills install <slug> --global
+openclaw skills uninstall <slug>
+openclaw skills uninstall <slug> --dry-run
+openclaw skills uninstall <slug> --yes
+openclaw skills uninstall <slug> --json
+openclaw skills uninstall <slug> --global
+openclaw skills uninstall <slug> --agent <id>
 openclaw skills update <slug>
 openclaw skills update <slug> --global
 openclaw skills update --all
