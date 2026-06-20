@@ -20,6 +20,10 @@ function setRawArgs(command: Command, rawArgs: string[]): void {
   (command as Command & { rawArgs: string[] }).rawArgs = rawArgs;
 }
 
+function deleteRawArgs(command: Command): void {
+  delete (command as Command & { rawArgs?: string[] }).rawArgs;
+}
+
 describe("reparseProgramFromActionArgs", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -123,5 +127,24 @@ describe("reparseProgramFromActionArgs", () => {
       fallbackArgv: [],
     });
     expect(parseAsync).toHaveBeenCalledWith(["node", "openclaw", "status"]);
+  });
+
+  it("falls back to fallbackArgv when Commander rawArgs is missing from the root command", async () => {
+    // #83893: rawArgs is a Commander runtime field, so the root command must
+    // still reparse from reconstructed argv if Commander stops exposing it.
+    const root = new Command().name("openclaw");
+    const configCommand = root.command("config");
+    deleteRawArgs(root);
+    const parseAsync = vi.spyOn(root, "parseAsync").mockResolvedValue(root);
+    resolveActionArgsMock.mockReturnValue(["set", "key", "value"]);
+
+    await reparseProgramFromActionArgs(root, [configCommand]);
+
+    expect(buildParseArgvMock).toHaveBeenCalledWith({
+      programName: "openclaw",
+      rawArgs: undefined,
+      fallbackArgv: ["config", "set", "key", "value"],
+    });
+    expect(parseAsync).toHaveBeenCalled();
   });
 });

@@ -27,9 +27,8 @@ export async function reparseProgramFromActionArgs(
 ): Promise<void> {
   const actionCommand = actionArgs.at(-1) as Command | undefined;
   // Use the true root program for argv reconstruction and parsing.
-  // For nested lazy commands (e.g. workspaces → audit), `program` is a sub-command
-  // whose rawArgs is cleared by Commander's restoreStateBeforeParse(). Only the
-  // root program retains the rawArgs set by _prepareUserArgs.
+  // Commander keeps rawArgs as a JS runtime field, not a typed API; if a
+  // future version removes it, buildParseArgv falls back to reconstructed argv.
   const rootProgram = findRootCommand(actionCommand ?? program);
   const rawArgs = (rootProgram as Command & { rawArgs?: string[] }).rawArgs;
   const fallbackArgv = buildFallbackArgv(program, actionCommand);
