@@ -41,7 +41,11 @@ async function isQaLabDockerHealthReachable(url: string, fetchImpl: FetchLike) {
   }
 }
 
-function isMissingCommandError(error: unknown, command: string, seen = new Set<unknown>()): boolean {
+function isMissingCommandError(
+  error: unknown,
+  command: string,
+  seen = new Set<unknown>(),
+): boolean {
   if (!error || seen.has(error)) {
     return false;
   }
