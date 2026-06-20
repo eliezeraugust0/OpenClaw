@@ -1456,6 +1456,7 @@ export const ja_JP: TranslationMap = {
     vi: "Tiếng Việt（ベトナム語）",
     nl: "Nederlands（オランダ語）",
     fa: "فارسی（ペルシア語）",
+    he: "עברית (Hebrew)",
   },
   cron: {
     quickCreate: {

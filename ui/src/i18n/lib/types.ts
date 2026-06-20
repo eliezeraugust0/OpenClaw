@@ -20,7 +20,8 @@ export type Locale =
   | "th"
   | "vi"
   | "nl"
-  | "fa";
+  | "fa"
+  | "he";
 
 export interface I18nConfig {
   locale: Locale;

@@ -1442,6 +1442,7 @@ export const vi: TranslationMap = {
     vi: "Tiếng Việt (Tiếng Việt)",
     nl: "Nederlands (Tiếng Hà Lan)",
     fa: "فارسی (Tiếng Ba Tư)",
+    he: "עברית (Hebrew)",
   },
   cron: {
     quickCreate: {

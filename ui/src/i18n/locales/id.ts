@@ -1451,6 +1451,7 @@ export const id: TranslationMap = {
     vi: "Tiếng Việt (Vietnam)",
     nl: "Nederlands (Belanda)",
     fa: "فارسی (Persia)",
+    he: "עברית (Hebrew)",
   },
   cron: {
     quickCreate: {
