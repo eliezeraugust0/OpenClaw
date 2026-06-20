@@ -131,6 +131,9 @@ function killPortWithFuser(port: number, signal: "SIGTERM" | "SIGKILL"): PortPro
 
 async function isPortBusy(port: number): Promise<boolean> {
   const status = await checkPortInUse(port);
+  if (status === "unknown") {
+    throw new Error(`Cannot determine port ${port} status: all probe attempts failed`);
+  }
   return status === "busy";
 }
 
