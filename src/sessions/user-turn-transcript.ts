@@ -230,6 +230,10 @@ function buildPersistedUserTurnMessage(params: UserTurnInput): PersistedUserTurn
   const mediaFields = buildPersistedUserTurnMediaFields(params.media);
   const hasMedia = Boolean(mediaFields.MediaPath);
   const text = normalizeTranscriptText(params.text);
+  const trustedBareBody =
+    params.inboundDecorated === true
+      ? normalizeTranscriptText(params.bareBody ?? params.text)
+      : undefined;
   // Storage is BARE (no timestamp prefix). The per-message timestamp is added
   // at the single LLM-boundary stamping site (normalizeMessagesForLlmBoundary),
   // derived from each message's own `timestamp` field, so the current turn and
@@ -243,6 +247,8 @@ function buildPersistedUserTurnMessage(params: UserTurnInput): PersistedUserTurn
     content,
     timestamp: params.timestamp ?? Date.now(),
     ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
+    ...(params.inboundDecorated === true ? { inboundDecorated: true } : {}),
+    ...(trustedBareBody !== undefined ? { bareBody: trustedBareBody } : {}),
     ...mediaFields,
   } as PersistedUserTurnMessage;
   return applyInputProvenanceToUserMessage(message, params.provenance) as PersistedUserTurnMessage;
@@ -300,9 +306,16 @@ export function preparePersistedUserTurnMessageForTranscriptWrite(
   if (!params.beforeMessageWrite) {
     return message;
   }
-  const originalMessage = message as unknown as { idempotencyKey?: unknown };
+  const originalMessage = message as unknown as {
+    idempotencyKey?: unknown;
+    inboundDecorated?: unknown;
+    bareBody?: unknown;
+  };
   const idempotencyKey =
     typeof originalMessage.idempotencyKey === "string" ? originalMessage.idempotencyKey : undefined;
+  const inboundDecorated = originalMessage.inboundDecorated === true;
+  const bareBody =
+    typeof originalMessage.bareBody === "string" ? originalMessage.bareBody : undefined;
   const provenance = normalizeInputProvenance(
     (message as unknown as { provenance?: unknown }).provenance,
   );
@@ -317,12 +330,18 @@ export function preparePersistedUserTurnMessageForTranscriptWrite(
   const nextUserMessage = provenance
     ? (applyInputProvenanceToUserMessage(nextMessage, provenance) as PersistedUserTurnMessage)
     : nextMessage;
-  return idempotencyKey
-    ? ({
-        ...(nextUserMessage as unknown as Record<string, unknown>),
-        idempotencyKey,
-      } as unknown as PersistedUserTurnMessage)
-    : nextUserMessage;
+  const nextUserMessageRecord = nextUserMessage as unknown as Record<string, unknown>;
+  const preserved = {
+    ...nextUserMessageRecord,
+    ...(inboundDecorated && nextUserMessageRecord.inboundDecorated !== false
+      ? { inboundDecorated: true }
+      : {}),
+    ...(bareBody !== undefined && typeof nextUserMessageRecord.bareBody !== "string"
+      ? { bareBody }
+      : {}),
+    ...(idempotencyKey ? { idempotencyKey } : {}),
+  };
+  return preserved as unknown as PersistedUserTurnMessage;
 }
 
 export async function appendUserTurnTranscriptMessage(
