@@ -191,6 +191,11 @@ function isRequesterParentOfNativeSubagentSession(params: {
   return requester === spawnedBy || requester === parentSessionKey;
 }
 
+/** Detect isolated cron requesters using the canonical session-key parser. */
+function isRequesterIsolatedCron(requesterSessionKey: string | null | undefined): boolean {
+  return isCronRunSessionKey(requesterSessionKey);
+}
+
 function isTerminalAgentWaitTimeout(result: AgentWaitResult): boolean {
   return result.endedAt !== undefined || Boolean(result.stopReason || result.livenessState);
 }
@@ -644,6 +649,14 @@ export function createSessionsSendTool(opts?: {
         ? ({ status: "skipped", mode: "announce" } as const)
         : ({ status: "pending", mode: "announce" } as const);
 
+      // Isolated cron sessions must still run the target announce path so the
+      // message is delivered, but skip the ping-pong requester feedback loop
+      // to prevent the target's reply context from leaking back into the cron
+      // session (#92257).
+      const cronPingPongTurns = isRequesterIsolatedCron(effectiveRequesterKey)
+        ? 0
+        : maxPingPongTurns;
+
       const startA2AFlow = (
         roundOneReply?: string,
         waitRunId?: string,
@@ -658,7 +671,7 @@ export function createSessionsSendTool(opts?: {
           displayKey: flowDisplayKey,
           message,
           announceTimeoutMs,
-          maxPingPongTurns,
+          maxPingPongTurns: cronPingPongTurns,
           requesterSessionKey,
           requesterChannel,
           baseline: baselineReply,
