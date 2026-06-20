@@ -1,5 +1,6 @@
 // Control UI chat module implements grouped render behavior.
 import { html, nothing } from "lit";
+import { styleMap } from "lit/directives/style-map.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import { until } from "lit/directives/until.js";
 import { getSafeLocalStorage } from "../../local-storage.ts";
@@ -148,14 +149,23 @@ type ImageRenderOptions = {
   localMediaPreviewRoots?: readonly string[];
   basePath?: string;
   authToken?: string | null;
+  authTokens?: readonly string[];
   onRequestUpdate?: () => void;
 };
 
 type RenderableImageBlock = ImageBlock & {
   displayUrl: string;
+  previewUrl?: string;
+};
+
+type ImageActionOptions = ImageRenderOptions & {
+  label?: string;
 };
 
 type AttachmentItem = Extract<MessageContentItem, { type: "attachment" }>;
+
+const CHAT_IMAGE_MAX_WIDTH = 300;
+const CHAT_IMAGE_MAX_HEIGHT = 200;
 
 const managedImageBlobUrlCache = new Map<string, Promise<string | null>>();
 const managedImageBlobUrlResolvedCache = new Map<string, string>();
@@ -427,6 +437,7 @@ type RenderMessageGroupOptions = {
   basePath?: string;
   localMediaPreviewRoots?: readonly string[];
   assistantAttachmentAuthToken?: string | null;
+  assistantAttachmentAuthTokens?: readonly string[];
   canvasPluginSurfaceUrl?: string | null;
   embedSandboxMode?: EmbedSandboxMode;
   allowExternalEmbedUrls?: boolean;
@@ -459,6 +470,7 @@ function buildGroupedMessageRenderOptions(
     basePath: opts.basePath,
     localMediaPreviewRoots: opts.localMediaPreviewRoots,
     assistantAttachmentAuthToken: opts.assistantAttachmentAuthToken,
+    assistantAttachmentAuthTokens: opts.assistantAttachmentAuthTokens,
     embedSandboxMode: opts.embedSandboxMode,
     allowExternalEmbedUrls: opts.allowExternalEmbedUrls,
   };
@@ -947,7 +959,12 @@ function resolveRenderableMessageImages(
     const displayUrl = canProxyLocalImage
       ? buildAssistantAttachmentUrl(img.url, opts?.basePath, availability.mediaTicket)
       : img.url;
-    return [{ ...img, displayUrl }];
+    const previewUrl = canProxyLocalImage
+      ? buildAssistantAttachmentUrl(img.url, opts?.basePath, availability.mediaTicket, {
+          thumbnail: true,
+        })
+      : displayUrl;
+    return [{ ...img, displayUrl, previewUrl }];
   });
 }
 
@@ -956,24 +973,20 @@ function renderMessageImages(images: RenderableImageBlock[], opts?: ImageRenderO
     return nothing;
   }
 
-  const openImage = (url: string) => {
-    openExternalUrlSafe(url, { allowDataImage: true });
-  };
-
   const renderImageElement = (img: RenderableImageBlock, previewUrl: string) => html`
-    <img
-      src=${previewUrl}
-      alt=${img.alt ?? "Attached image"}
-      class="chat-message-image"
-      width=${img.width ?? nothing}
-      height=${img.height ?? nothing}
-      @click=${() => openImage(previewUrl)}
-    />
+    ${renderImageFrame({
+      previewUrl,
+      actionUrl: img.displayUrl,
+      alt: img.alt ?? "Attached image",
+      width: img.width,
+      height: img.height,
+      actionOptions: { ...opts, label: img.alt },
+    })}
   `;
 
   const renderImage = (img: RenderableImageBlock) => {
     if (!isManagedOutgoingImageSource(img.displayUrl)) {
-      return renderImageElement(img, img.displayUrl);
+      return renderImageElement(img, img.previewUrl ?? img.displayUrl);
     }
     const preview = resolveManagedOutgoingImageBlobUrl(img.displayUrl, opts).then((previewUrl) => {
       if (!previewUrl) {
@@ -981,7 +994,7 @@ function renderMessageImages(images: RenderableImageBlock[], opts?: ImageRenderO
       }
       return renderImageElement(img, previewUrl);
     });
-    return until(preview, nothing);
+    return until(preview, renderImagePlaceholderFrame(img));
   };
 
   return html` <div class="chat-message-images">${images.map((img) => renderImage(img))}</div> `;
@@ -1098,6 +1111,7 @@ function buildAssistantAttachmentUrl(
   source: string,
   basePath?: string,
   mediaTicket?: string | null,
+  opts?: { thumbnail?: boolean },
 ): string {
   if (!isLocalAssistantAttachmentSource(source)) {
     return source;
@@ -1108,6 +1122,9 @@ function buildAssistantAttachmentUrl(
   const normalizedMediaTicket = mediaTicket?.trim();
   if (normalizedMediaTicket) {
     params.set("mediaTicket", normalizedMediaTicket);
+  }
+  if (opts?.thumbnail) {
+    params.set("thumbnail", "1");
   }
   return `${normalizedBasePath}/__openclaw__/assistant-media?${params.toString()}`;
 }
@@ -1148,13 +1165,39 @@ function buildManagedOutgoingImageFetchUrl(source: string, basePath?: string): s
   return `${normalizedBasePath}${source}`;
 }
 
+function buildManagedOutgoingImagePreviewFetchUrl(source: string, basePath?: string): string {
+  const fetchUrl = buildManagedOutgoingImageFetchUrl(source, basePath);
+  try {
+    const parsed = new URL(fetchUrl, window.location.origin);
+    parsed.pathname = parsed.pathname.replace(/\/full$/u, "/thumbnail");
+    return fetchUrl.startsWith("http") ? parsed.toString() : `${parsed.pathname}${parsed.search}`;
+  } catch {
+    return fetchUrl.replace(/\/full(?=$|\?)/u, "/thumbnail");
+  }
+}
+
+function resolveManagedOutgoingImageAuthTokens(opts?: ImageRenderOptions): string[] {
+  const tokens: string[] = [];
+  for (const raw of [...(opts?.authTokens ?? []), opts?.authToken]) {
+    const token = raw?.trim();
+    if (token && !tokens.includes(token)) {
+      tokens.push(token);
+    }
+  }
+  return tokens;
+}
+
+function shouldRetryManagedOutgoingImageAuth(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
 async function resolveManagedOutgoingImageBlobUrl(
   source: string,
   opts?: ImageRenderOptions,
 ): Promise<string | null> {
-  const authToken = opts?.authToken?.trim() ?? "";
-  const fetchUrl = buildManagedOutgoingImageFetchUrl(source, opts?.basePath);
-  const cacheKey = `${fetchUrl}::${authToken}`;
+  const authTokens = resolveManagedOutgoingImageAuthTokens(opts);
+  const fetchUrl = buildManagedOutgoingImagePreviewFetchUrl(source, opts?.basePath);
+  const cacheKey = `${fetchUrl}::${authTokens.join("\u0000")}`;
   const cached = managedImageBlobUrlResolvedCache.get(cacheKey);
   if (cached) {
     return cached;
@@ -1167,37 +1210,308 @@ async function resolveManagedOutgoingImageBlobUrl(
   if (!pending) {
     pending = (async () => {
       const requesterSessionKey = resolveManagedOutgoingImageRequesterSessionKey(source);
-      const headers = new Headers({ Accept: "image/*" });
-      if (authToken) {
-        headers.set("Authorization", `Bearer ${authToken}`);
+      const attempts = authTokens.length > 0 ? authTokens : [null];
+      for (const authToken of attempts) {
+        const headers = buildManagedOutgoingImageHeaders(source, authToken, {
+          requesterSessionKey,
+        });
+        const res = await fetch(fetchUrl, {
+          method: "GET",
+          headers,
+          credentials: "same-origin",
+        });
+        if (!res.ok) {
+          if (authToken && shouldRetryManagedOutgoingImageAuth(res.status)) {
+            continue;
+          }
+          managedImageBlobUrlMissCache.set(cacheKey, Date.now());
+          return null;
+        }
+        const blob = await res.blob();
+        if (!blob.type.startsWith("image/")) {
+          managedImageBlobUrlMissCache.set(cacheKey, Date.now());
+          return null;
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        managedImageBlobUrlResolvedCache.set(cacheKey, blobUrl);
+        managedImageBlobUrlMissCache.delete(cacheKey);
+        return blobUrl;
       }
-      if (requesterSessionKey) {
-        headers.set("x-openclaw-requester-session-key", requesterSessionKey);
-      }
-      const res = await fetch(fetchUrl, {
-        method: "GET",
-        headers,
-        credentials: "same-origin",
-      });
-      if (!res.ok) {
-        managedImageBlobUrlMissCache.set(cacheKey, Date.now());
-        return null;
-      }
-      const blob = await res.blob();
-      if (!blob.type.startsWith("image/")) {
-        managedImageBlobUrlMissCache.set(cacheKey, Date.now());
-        return null;
-      }
-      const blobUrl = URL.createObjectURL(blob);
-      managedImageBlobUrlResolvedCache.set(cacheKey, blobUrl);
-      managedImageBlobUrlMissCache.delete(cacheKey);
-      return blobUrl;
+      managedImageBlobUrlMissCache.set(cacheKey, Date.now());
+      return null;
     })().finally(() => {
       managedImageBlobUrlCache.delete(cacheKey);
     });
     managedImageBlobUrlCache.set(cacheKey, pending);
   }
   return pending;
+}
+
+function buildManagedOutgoingImageHeaders(
+  source: string,
+  authToken?: string | null,
+  opts?: { requesterSessionKey?: string | null },
+): Headers {
+  const headers = new Headers({ Accept: "image/*" });
+  const normalizedAuthToken = authToken?.trim();
+  if (normalizedAuthToken) {
+    headers.set("Authorization", `Bearer ${normalizedAuthToken}`);
+  }
+  const requesterSessionKey =
+    opts?.requesterSessionKey ?? resolveManagedOutgoingImageRequesterSessionKey(source);
+  if (requesterSessionKey) {
+    headers.set("x-openclaw-requester-session-key", requesterSessionKey);
+  }
+  return headers;
+}
+
+async function fetchImageBlobForAction(source: string, opts?: ImageActionOptions): Promise<Blob> {
+  const isManagedImage = isManagedOutgoingImageSource(source);
+  const fetchUrl = isManagedImage
+    ? buildManagedOutgoingImageFetchUrl(source, opts?.basePath)
+    : source;
+  const authTokens = isManagedImage ? resolveManagedOutgoingImageAuthTokens(opts) : [];
+  const attempts = isManagedImage && authTokens.length > 0 ? authTokens : [null];
+  for (const authToken of attempts) {
+    const res = await fetch(fetchUrl, {
+      method: "GET",
+      headers: isManagedImage
+        ? buildManagedOutgoingImageHeaders(source, authToken)
+        : new Headers({ Accept: "image/*" }),
+      credentials: "same-origin",
+    });
+    if (!res.ok) {
+      if (isManagedImage && authToken && shouldRetryManagedOutgoingImageAuth(res.status)) {
+        continue;
+      }
+      throw new Error(`Image request failed with HTTP ${res.status}`);
+    }
+    const blob = await res.blob();
+    if (!blob.type.startsWith("image/")) {
+      throw new Error(`Expected image response, got ${blob.type || "unknown content type"}`);
+    }
+    return blob;
+  }
+  throw new Error("Image request failed with HTTP 403");
+}
+
+function imageExtensionForMimeType(mimeType: string): string {
+  switch (mimeType.toLowerCase()) {
+    case "image/jpeg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
+    case "image/gif":
+      return "gif";
+    case "image/avif":
+      return "avif";
+    default:
+      return "png";
+  }
+}
+
+function imageDownloadFileName(label: string | undefined, source: string, blob: Blob): string {
+  const rawName = sanitizeImageFileName(label?.trim() || labelForMediaPath(source) || "image");
+  const stem = rawName.replace(/\.[a-z0-9]{2,5}$/i, "") || "image";
+  return `${stem}.${imageExtensionForMimeType(blob.type || "image/png")}`;
+}
+
+function sanitizeImageFileName(value: string): string {
+  const invalid = new Set(["<", ">", ":", '"', "/", "\\", "|", "?", "*"]);
+  let output = "";
+  for (const char of value) {
+    output += char.charCodeAt(0) < 32 || invalid.has(char) ? "_" : char;
+  }
+  return output;
+}
+
+function downloadBlob(blob: Blob, fileName: string) {
+  const blobUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = blobUrl;
+  anchor.download = fileName;
+  anchor.rel = "noreferrer";
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+}
+
+async function convertImageBlobToPng(blob: Blob): Promise<Blob> {
+  if (blob.type === "image/png" || typeof createImageBitmap !== "function") {
+    return blob;
+  }
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return blob;
+    }
+    ctx.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((pngBlob) => {
+        if (pngBlob) {
+          resolve(pngBlob);
+        } else {
+          reject(new Error("Could not convert image for clipboard"));
+        }
+      }, "image/png");
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function downloadImageAction(source: string, opts?: ImageActionOptions) {
+  try {
+    const blob = await fetchImageBlobForAction(source, opts);
+    downloadBlob(blob, imageDownloadFileName(opts?.label, source, blob));
+  } catch (err) {
+    console.warn("Could not download image", err);
+    if (!isManagedOutgoingImageSource(source)) {
+      openExternalUrlSafe(source, { allowDataImage: true });
+    }
+  }
+}
+
+async function openImageAction(source: string, opts?: ImageActionOptions) {
+  if (!isManagedOutgoingImageSource(source)) {
+    openExternalUrlSafe(source, { allowDataImage: true });
+    return;
+  }
+  try {
+    const blob = await fetchImageBlobForAction(source, opts);
+    const blobUrl = URL.createObjectURL(blob);
+    const opened = openExternalUrlSafe(blobUrl);
+    if (!opened) {
+      URL.revokeObjectURL(blobUrl);
+      return;
+    }
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+  } catch (err) {
+    console.warn("Could not open image", err);
+  }
+}
+
+async function copyImageAction(source: string, opts?: ImageActionOptions) {
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+      throw new Error("Image clipboard writes are not available");
+    }
+    const blob = await convertImageBlobToPng(await fetchImageBlobForAction(source, opts));
+    const clipboardType = blob.type || "image/png";
+    await navigator.clipboard.write([new ClipboardItem({ [clipboardType]: blob })]);
+  } catch (err) {
+    console.warn("Could not copy image", err);
+  }
+}
+
+function renderImageActions(params: { actionUrl: string; actionOptions?: ImageActionOptions }) {
+  const stop = (evt: Event) => evt.stopPropagation();
+  return html`
+    <div class="chat-image-actions" @click=${stop}>
+      <button
+        type="button"
+        class="chat-image-action"
+        title="Open image"
+        aria-label="Open image"
+        @click=${() => openImageAction(params.actionUrl, params.actionOptions)}
+      >
+        ${icons.externalLink}
+      </button>
+      <button
+        type="button"
+        class="chat-image-action"
+        title="Download image"
+        aria-label="Download image"
+        @click=${() => downloadImageAction(params.actionUrl, params.actionOptions)}
+      >
+        ${icons.download}
+      </button>
+      <button
+        type="button"
+        class="chat-image-action"
+        title="Copy image"
+        aria-label="Copy image"
+        @click=${() => copyImageAction(params.actionUrl, params.actionOptions)}
+      >
+        ${icons.copy}
+      </button>
+    </div>
+  `;
+}
+
+function renderImageFrame(params: {
+  previewUrl: string;
+  actionUrl: string;
+  alt: string;
+  width?: number;
+  height?: number;
+  actionOptions?: ImageActionOptions;
+}) {
+  const displaySize = resolveChatImageDisplaySize(params.width, params.height);
+  return html`
+    <span
+      class="chat-image-frame ${displaySize ? "chat-image-frame--sized" : ""}"
+      style=${renderChatImageFrameStyle(displaySize)}
+    >
+      <img
+        src=${params.previewUrl}
+        alt=${params.alt}
+        class="chat-message-image"
+        width=${displaySize?.width ?? nothing}
+        height=${displaySize?.height ?? nothing}
+        @click=${() => openImageAction(params.actionUrl, params.actionOptions)}
+      />
+      ${renderImageActions({
+        actionUrl: params.actionUrl,
+        actionOptions: params.actionOptions,
+      })}
+    </span>
+  `;
+}
+
+function renderImagePlaceholderFrame(img: RenderableImageBlock) {
+  const displaySize = resolveChatImageDisplaySize(img.width, img.height);
+  if (!displaySize) {
+    return nothing;
+  }
+  return html`
+    <span
+      class="chat-image-frame chat-image-frame--sized chat-image-frame--pending"
+      aria-label=${img.alt ?? "Loading image"}
+      role="img"
+      style=${renderChatImageFrameStyle(displaySize)}
+    ></span>
+  `;
+}
+
+function renderChatImageFrameStyle(displaySize: { width: number; height: number } | null) {
+  if (!displaySize) {
+    return nothing;
+  }
+  return styleMap({
+    "--chat-image-frame-width": `${displaySize.width}px`,
+    "--chat-image-frame-aspect": `${displaySize.width} / ${displaySize.height}`,
+  });
+}
+
+function resolveChatImageDisplaySize(
+  width: number | undefined,
+  height: number | undefined,
+): { width: number; height: number } | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || !width || !height) {
+    return null;
+  }
+  const scale = Math.min(1, CHAT_IMAGE_MAX_WIDTH / width, CHAT_IMAGE_MAX_HEIGHT / height);
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
 }
 
 function buildAssistantAttachmentMetaUrl(source: string, basePath?: string): string {
@@ -1376,6 +1690,7 @@ function renderAssistantAttachments(
   localMediaPreviewRoots: readonly string[],
   basePath?: string,
   authToken?: string | null,
+  authTokens?: readonly string[],
   onRequestUpdate?: () => void,
 ) {
   if (attachments.length === 0) {
@@ -1395,6 +1710,7 @@ function renderAssistantAttachments(
           availability.status === "available"
             ? buildAssistantAttachmentUrl(attachment.url, basePath, availability.mediaTicket)
             : null;
+        const mediaTicket = availability.status === "available" ? availability.mediaTicket : null;
         if (attachment.kind === "image") {
           if (!attachmentUrl) {
             return renderAssistantAttachmentStatusCard({
@@ -1404,14 +1720,20 @@ function renderAssistantAttachments(
               reason: availability.status === "unavailable" ? availability.reason : undefined,
             });
           }
-          return html`
-            <img
-              src=${attachmentUrl}
-              alt=${attachment.label}
-              class="chat-message-image"
-              @click=${() => openExternalUrlSafe(attachmentUrl, { allowDataImage: true })}
-            />
-          `;
+          return renderImageFrame({
+            previewUrl: buildAssistantAttachmentUrl(attachment.url, basePath, mediaTicket, {
+              thumbnail: true,
+            }),
+            actionUrl: attachmentUrl,
+            alt: attachment.label,
+            actionOptions: {
+              basePath,
+              authToken,
+              authTokens,
+              localMediaPreviewRoots,
+              label: attachment.label,
+            },
+          });
         }
         if (attachment.kind === "audio") {
           return html`
@@ -1619,6 +1941,7 @@ function renderGroupedMessage(
     basePath?: string;
     localMediaPreviewRoots?: readonly string[];
     assistantAttachmentAuthToken?: string | null;
+    assistantAttachmentAuthTokens?: readonly string[];
     embedSandboxMode?: EmbedSandboxMode;
     allowExternalEmbedUrls?: boolean;
   },
@@ -1640,6 +1963,7 @@ function renderGroupedMessage(
     localMediaPreviewRoots: opts.localMediaPreviewRoots ?? [],
     basePath: opts.basePath,
     authToken: opts.assistantAttachmentAuthToken,
+    authTokens: opts.assistantAttachmentAuthTokens,
     onRequestUpdate: opts.onRequestUpdate,
   };
   const images = resolveRenderableMessageImages(extractImages(message), imageRenderOptions);
@@ -1815,6 +2139,7 @@ function renderGroupedMessage(
                         opts.localMediaPreviewRoots ?? [],
                         opts.basePath,
                         opts.assistantAttachmentAuthToken,
+                        opts.assistantAttachmentAuthTokens,
                         opts.onRequestUpdate,
                       )}
                       ${reasoningMarkdown
@@ -1872,6 +2197,7 @@ function renderGroupedMessage(
               opts.localMediaPreviewRoots ?? [],
               opts.basePath,
               opts.assistantAttachmentAuthToken,
+              opts.assistantAttachmentAuthTokens,
               opts.onRequestUpdate,
             )}
             ${reasoningMarkdown
