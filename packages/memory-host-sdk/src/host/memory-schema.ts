@@ -22,6 +22,7 @@ const LEGACY_MEMORY_INDEX_TRIGGERS = [
 ] as const;
 
 const MEMORY_INDEX_SOURCE_COLUMNS = ["path", "source", "hash", "mtime", "size"] as const;
+const MEMORY_INDEX_FTS_REPAIR_MARKER_KEY = "memory_index_fts_repair_v2";
 
 function tableHasExactColumns(
   db: DatabaseSync,
@@ -111,24 +112,58 @@ function migrateLegacyMemoryIndexTables(
   db: DatabaseSync,
   preservedEmbeddingCacheTable?: string,
 ): void {
+  const hasLegacyFilesWithSource = tableHasExactColumns(db, "files", [
+    "path",
+    "source",
+    "hash",
+    "mtime",
+    "size",
+  ]);
+  const hasLegacyFilesWithoutSource = tableHasExactColumns(db, "files", [
+    "path",
+    "hash",
+    "mtime",
+    "size",
+  ]);
+  const hasLegacyChunksWithSource = tableHasExactColumns(db, "chunks", [
+    "id",
+    "path",
+    "source",
+    "start_line",
+    "end_line",
+    "hash",
+    "model",
+    "text",
+    "embedding",
+    "updated_at",
+  ]);
+  const hasLegacyChunksWithoutSource = tableHasExactColumns(db, "chunks", [
+    "id",
+    "path",
+    "start_line",
+    "end_line",
+    "hash",
+    "model",
+    "text",
+    "embedding",
+    "updated_at",
+  ]);
   const hasLegacyCoreTables =
     tableHasExactColumns(db, "meta", ["key", "value"]) &&
-    tableHasExactColumns(db, "files", ["path", "source", "hash", "mtime", "size"]) &&
-    tableHasExactColumns(db, "chunks", [
-      "id",
-      "path",
-      "source",
-      "start_line",
-      "end_line",
-      "hash",
-      "model",
-      "text",
-      "embedding",
-      "updated_at",
-    ]);
+    (hasLegacyFilesWithSource || hasLegacyFilesWithoutSource) &&
+    (hasLegacyChunksWithSource || hasLegacyChunksWithoutSource);
   if (!hasLegacyCoreTables) {
     return;
   }
+
+  const legacyFilesSourceExpression = hasLegacyFilesWithSource ? "source" : "'memory'";
+  const legacyChunksSourceExpression = hasLegacyChunksWithSource ? "source" : "'memory'";
+  const legacyFilesSourceComparison = hasLegacyFilesWithSource
+    ? "canonical.source IS legacy.source"
+    : "canonical.source = 'memory'";
+  const legacyChunksSourceComparison = hasLegacyChunksWithSource
+    ? "canonical.source IS legacy.source"
+    : "canonical.source = 'memory'";
 
   db.exec("SAVEPOINT migrate_legacy_memory_index_tables");
   try {
@@ -137,12 +172,12 @@ function migrateLegacyMemoryIndexTables(
       SELECT key, value FROM meta;
 
       INSERT OR IGNORE INTO ${MEMORY_INDEX_SOURCES_TABLE} (path, source, hash, mtime, size)
-      SELECT path, source, hash, mtime, size FROM files;
+      SELECT path, ${legacyFilesSourceExpression}, hash, mtime, size FROM files;
 
       INSERT OR IGNORE INTO ${MEMORY_INDEX_CHUNKS_TABLE} (
         id, path, source, start_line, end_line, hash, model, text, embedding, updated_at
       )
-      SELECT id, path, source, start_line, end_line, hash, model, text, embedding, updated_at
+      SELECT id, path, ${legacyChunksSourceExpression}, start_line, end_line, hash, model, text, embedding, updated_at
       FROM chunks;
     `);
     assertLegacyRowsCopied(
@@ -162,7 +197,7 @@ function migrateLegacyMemoryIndexTables(
        WHERE NOT EXISTS (
          SELECT 1 FROM ${MEMORY_INDEX_SOURCES_TABLE} AS canonical
          WHERE canonical.path = legacy.path
-           AND canonical.source IS legacy.source
+           AND ${legacyFilesSourceComparison}
            AND canonical.hash IS legacy.hash
            AND canonical.mtime IS legacy.mtime
            AND canonical.size IS legacy.size
@@ -177,7 +212,7 @@ function migrateLegacyMemoryIndexTables(
          SELECT 1 FROM ${MEMORY_INDEX_CHUNKS_TABLE} AS canonical
          WHERE canonical.id = legacy.id
            AND canonical.path IS legacy.path
-           AND canonical.source IS legacy.source
+           AND ${legacyChunksSourceComparison}
            AND canonical.start_line IS legacy.start_line
            AND canonical.end_line IS legacy.end_line
            AND canonical.hash IS legacy.hash
@@ -370,27 +405,7 @@ export function ensureMemoryIndexSchema(params: {
     try {
       const tokenizer = params.ftsTokenizer ?? "unicode61";
       const tokenizeClause = tokenizer === "trigram" ? `, tokenize='trigram case_sensitive 0'` : "";
-      params.db.exec(
-        `CREATE VIRTUAL TABLE IF NOT EXISTS ${ftsTable} USING fts5(\n` +
-          `  text,\n` +
-          `  id UNINDEXED,\n` +
-          `  path UNINDEXED,\n` +
-          `  source UNINDEXED,\n` +
-          `  model UNINDEXED,\n` +
-          `  start_line UNINDEXED,\n` +
-          `  end_line UNINDEXED\n` +
-          `${tokenizeClause});`,
-      );
-      // The shipped generic-table migration and a later FTS enablement both
-      // create an empty derived table beside already-canonical chunk rows.
-      params.db.exec(`
-        INSERT INTO ${ftsTable} (
-          text, id, path, source, model, start_line, end_line
-        )
-        SELECT text, id, path, source, model, start_line, end_line
-        FROM ${MEMORY_INDEX_CHUNKS_TABLE}
-        WHERE NOT EXISTS (SELECT 1 FROM ${ftsTable} LIMIT 1);
-      `);
+      ensureFtsSchema(params.db, ftsTable, `${ftsTable}_path`, tokenizeClause);
       ftsAvailable = true;
     } catch (err) {
       const message = formatErrorMessage(err);
@@ -400,4 +415,184 @@ export function ensureMemoryIndexSchema(params: {
   }
 
   return { ftsAvailable, ...(ftsError ? { ftsError } : {}) };
+}
+
+function ensureFtsSchema(
+  db: DatabaseSync,
+  textTableName: string,
+  pathTableName: string,
+  tokenizeClause: string,
+): void {
+  const createTextTable = () => {
+    db.exec(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS ${textTableName} USING fts5(\n` +
+        `  text,\n` +
+        `  id UNINDEXED,\n` +
+        `  path UNINDEXED,\n` +
+        `  source UNINDEXED,\n` +
+        `  model UNINDEXED,\n` +
+        `  start_line UNINDEXED,\n` +
+        `  end_line UNINDEXED\n` +
+        `${tokenizeClause});`,
+    );
+  };
+  const createPathTable = () => {
+    db.exec(
+      `CREATE VIRTUAL TABLE IF NOT EXISTS ${pathTableName} USING fts5(\n` +
+        `  path_text,\n` +
+        `  text UNINDEXED,\n` +
+        `  id UNINDEXED,\n` +
+        `  path UNINDEXED,\n` +
+        `  source UNINDEXED,\n` +
+        `  model UNINDEXED,\n` +
+        `  start_line UNINDEXED,\n` +
+        `  end_line UNINDEXED\n` +
+        `${tokenizeClause});`,
+    );
+  };
+
+  createTextTable();
+  const textColumns = db.prepare(`PRAGMA table_info(${textTableName})`).all() as Array<{
+    name: string;
+  }>;
+  if (
+    textColumns.some((column) => column.name === "path_text") ||
+    !hasColumns(textColumns, ["text", "id", "path", "source", "model", "start_line", "end_line"])
+  ) {
+    db.exec(`DROP TABLE ${textTableName};`);
+    createTextTable();
+  }
+  createPathTable();
+  const pathColumns = db.prepare(`PRAGMA table_info(${pathTableName})`).all() as Array<{
+    name: string;
+  }>;
+  if (
+    !hasColumns(pathColumns, [
+      "path_text",
+      "text",
+      "id",
+      "path",
+      "source",
+      "model",
+      "start_line",
+      "end_line",
+    ])
+  ) {
+    db.exec(`DROP TABLE ${pathTableName};`);
+    createPathTable();
+  }
+
+  const textRows = db.prepare(`SELECT COUNT(*) AS count FROM ${textTableName}`).get() as
+    | { count?: number | bigint }
+    | undefined;
+  const pathRows = db.prepare(`SELECT COUNT(*) AS count FROM ${pathTableName}`).get() as
+    | { count?: number | bigint }
+    | undefined;
+  const chunkRows = db
+    .prepare(`SELECT COUNT(*) AS count FROM ${MEMORY_INDEX_CHUNKS_TABLE}`)
+    .get() as { count?: number | bigint } | undefined;
+  const chunkCount = readCount(chunkRows);
+  const ftsRepairMarkerCurrent = hasCurrentFtsRepairMarker(db, textTableName, pathTableName);
+  const shouldRebuildText = readCount(textRows) !== chunkCount || !ftsRepairMarkerCurrent;
+  const shouldRebuildPath = readCount(pathRows) !== chunkCount || !ftsRepairMarkerCurrent;
+  if (!shouldRebuildText && !shouldRebuildPath) {
+    return;
+  }
+  if (shouldRebuildText) {
+    db.exec(`DELETE FROM ${textTableName};`);
+  }
+  if (shouldRebuildPath) {
+    db.exec(`DELETE FROM ${pathTableName};`);
+  }
+
+  const chunks = db
+    .prepare(
+      `SELECT id, path, source, model, start_line, end_line, text\n` +
+        `  FROM ${MEMORY_INDEX_CHUNKS_TABLE}\n` +
+        ` ORDER BY rowid ASC`,
+    )
+    .all() as Array<{
+    id: string;
+    path: string;
+    source: string;
+    model: string;
+    start_line: number;
+    end_line: number;
+    text: string;
+  }>;
+  const insertText = db.prepare(
+    `INSERT INTO ${textTableName} (text, id, path, source, model, start_line, end_line)\n` +
+      ` VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const insertPath = db.prepare(
+    `INSERT INTO ${pathTableName} (path_text, text, id, path, source, model, start_line, end_line)\n` +
+      ` VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const chunk of chunks) {
+    if (shouldRebuildText) {
+      insertText.run(
+        chunk.text,
+        chunk.id,
+        chunk.path,
+        chunk.source,
+        chunk.model,
+        chunk.start_line,
+        chunk.end_line,
+      );
+    }
+    if (shouldRebuildPath) {
+      insertPath.run(
+        chunk.path,
+        chunk.text,
+        chunk.id,
+        chunk.path,
+        chunk.source,
+        chunk.model,
+        chunk.start_line,
+        chunk.end_line,
+      );
+    }
+  }
+  writeCurrentFtsRepairMarker(db, textTableName, pathTableName);
+}
+
+function hasColumns(columns: Array<{ name: string }>, names: string[]): boolean {
+  const columnNames = new Set(columns.map((column) => column.name));
+  return names.every((name) => columnNames.has(name));
+}
+
+function readCount(row: { count?: number | bigint } | undefined): number {
+  if (typeof row?.count === "bigint") {
+    return Number(row.count);
+  }
+  if (typeof row?.count === "number") {
+    return row.count;
+  }
+  return 0;
+}
+
+function ftsRepairMarkerValue(textTableName: string, pathTableName: string): string {
+  return `${textTableName}|${pathTableName}|canonical-chunks-derived-v1`;
+}
+
+function hasCurrentFtsRepairMarker(
+  db: DatabaseSync,
+  textTableName: string,
+  pathTableName: string,
+): boolean {
+  const row = db
+    .prepare(`SELECT value FROM ${MEMORY_INDEX_META_TABLE} WHERE key = ?`)
+    .get(MEMORY_INDEX_FTS_REPAIR_MARKER_KEY) as { value?: unknown } | undefined;
+  return row?.value === ftsRepairMarkerValue(textTableName, pathTableName);
+}
+
+function writeCurrentFtsRepairMarker(
+  db: DatabaseSync,
+  textTableName: string,
+  pathTableName: string,
+): void {
+  db.prepare(
+    `INSERT INTO ${MEMORY_INDEX_META_TABLE} (key, value) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  ).run(MEMORY_INDEX_FTS_REPAIR_MARKER_KEY, ftsRepairMarkerValue(textTableName, pathTableName));
 }
