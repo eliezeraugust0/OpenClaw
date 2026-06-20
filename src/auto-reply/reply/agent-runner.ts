@@ -1147,6 +1147,7 @@ function refreshSessionEntryFromStore(params: {
 export async function runReplyAgent(params: {
   commandBody: string;
   transcriptCommandBody?: string;
+  rawBody?: string;
   followupRun: FollowupRun;
   queueKey: string;
   resolvedQueue: QueueSettings;
@@ -1185,6 +1186,7 @@ export async function runReplyAgent(params: {
   const {
     commandBody,
     transcriptCommandBody,
+    rawBody,
     followupRun,
     queueKey,
     resolvedQueue,
@@ -1284,6 +1286,11 @@ export async function runReplyAgent(params: {
       {
         steeringMode: "all",
         ...(resolvedQueue.debounceMs !== undefined ? { debounceMs: resolvedQueue.debounceMs } : {}),
+        // PR #52664: thread the new inbound's clean rawBody alongside the
+        // decorated prompt so the active embedded run's subsequent
+        // before_prompt_build / agent_end events report this turn's user
+        // text rather than the original turn's text.
+        ...(followupRun.rawBody !== undefined ? { rawBody: followupRun.rawBody } : {}),
       },
     );
     if (steerOutcome.queued) {
@@ -1712,6 +1719,7 @@ export async function runReplyAgent(params: {
       runAgentTurnWithFallback({
         commandBody,
         transcriptCommandBody,
+        rawBody,
         followupRun,
         sessionCtx,
         replyThreading: replyThreadingOverride ?? sessionCtx.ReplyThreading,
