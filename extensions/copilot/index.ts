@@ -29,6 +29,12 @@ export default definePluginEntry({
   name: "GitHub Copilot agent runtime",
   description: "Registers the GitHub Copilot agent runtime.",
   register(api) {
+    // Guard: runtime.state is unavailable during cli-metadata registration
+    // (buildPluginApi passes {} as PluginRuntime for non-setup-runtime modes).
+    // Silently return — the plugin will be fully registered later via setup-runtime.
+    if (!api.runtime.state) {
+      return;
+    }
     const poolOptions = readPoolOptions(api.pluginConfig);
     const sessionStore = api.runtime.state.openSyncKeyedStore<CopilotSessionBinding>({
       namespace: "sdk-sessions",
