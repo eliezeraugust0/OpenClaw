@@ -787,9 +787,9 @@ export function wrapToolWorkspaceRootGuardWithOptions(
         if (typeof rawFilePath !== "string" || !rawFilePath.trim()) {
           continue;
         }
-        const filePath = correctHallucinatedFileExtension(
-          stripMalformedXmlArgValueSuffix(rawFilePath),
-        );
+        // Only strip XML suffix artifacts here; hallucinated extension correction
+        // (or rejection for mutation paths) is handled by the inner tool wrappers.
+        const filePath = stripMalformedXmlArgValueSuffix(rawFilePath);
         if (!filePath.trim()) {
           throw malformedXmlArgValuePathError(key);
         }
