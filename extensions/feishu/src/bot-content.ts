@@ -7,6 +7,7 @@ import { saveMessageResourceFeishu } from "./media.js";
 import { isFeishuBroadcastMention } from "./mention.js";
 import { parsePostContent } from "./post.js";
 import { getFeishuRuntime } from "./runtime.js";
+import { parseInteractiveCardContent } from "./send.js";
 import type { FeishuChatType, FeishuMediaInfo } from "./types.js";
 
 type FeishuMention = {
@@ -177,45 +178,6 @@ export function parseMessageContent(content: string, messageType: string): strin
   }
 }
 
-/** Extract human-readable text from a Feishu interactive/card message body. */
-function extractInteractiveText(parsed: Record<string, unknown>): string | null {
-  // Try header title text (most common pattern)
-  const title = (parsed.header as Record<string, unknown> | undefined)?.title as
-    | Record<string, unknown>
-    | undefined;
-  if (title) {
-    const tag = title.tag as string | undefined;
-    const plain = title.content as string | undefined;
-    if (tag === "plain_text" && plain) return plain;
-    if (tag === "markdown" && plain) return plain;
-    // Nested text array
-    const textArr = title.text as Array<{ tag?: string; content?: string }> | undefined;
-    if (textArr?.length) {
-      return textArr.map((t) => t.content ?? "").join("");
-    }
-  }
-  // Try config title
-  const configTitle = (
-    (parsed.config as Record<string, unknown> | undefined)?.title as
-      | Record<string, unknown>
-      | undefined
-  )?.content as string | undefined;
-  if (configTitle) return configTitle;
-  // Try first element's text content
-  const elements = parsed.elements as Array<Record<string, unknown>> | undefined;
-  if (elements?.length) {
-    for (const el of elements) {
-      const elText = (el.text as Record<string, unknown> | undefined)?.content as
-        | string
-        | undefined;
-      if (elText) return elText;
-      const elTag = el.tag as string | undefined;
-      if (elTag === "markdown") return (el.content as string) || null;
-    }
-  }
-  return null;
-}
-
 function formatSubMessageContent(content: string, contentType: string): string {
   try {
     const parsed = JSON.parse(content);
@@ -237,9 +199,9 @@ function formatSubMessageContent(content: string, contentType: string): string {
       case "merge_forward":
         return "[Nested Merged Forward]";
       case "interactive":
-        // FIX #77909: Extract text from interactive/card content instead of
-        // returning bare "[interactive]" which discards all information.
-        return extractInteractiveText(parsed) || "[Interactive Card]";
+        // FIX #77909: Reuse the existing interactive-card text extractor from
+        // send.ts instead of falling through to bare "[interactive]".
+        return parseInteractiveCardContent(parsed);
       default:
         return `[${contentType}]`;
     }
