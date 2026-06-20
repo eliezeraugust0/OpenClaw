@@ -306,16 +306,9 @@ export function preparePersistedUserTurnMessageForTranscriptWrite(
   if (!params.beforeMessageWrite) {
     return message;
   }
-  const originalMessage = message as unknown as {
-    idempotencyKey?: unknown;
-    inboundDecorated?: unknown;
-    bareBody?: unknown;
-  };
+  const originalMessage = message as unknown as { idempotencyKey?: unknown };
   const idempotencyKey =
     typeof originalMessage.idempotencyKey === "string" ? originalMessage.idempotencyKey : undefined;
-  const inboundDecorated = originalMessage.inboundDecorated === true;
-  const bareBody =
-    typeof originalMessage.bareBody === "string" ? originalMessage.bareBody : undefined;
   const provenance = normalizeInputProvenance(
     (message as unknown as { provenance?: unknown }).provenance,
   );
@@ -333,12 +326,6 @@ export function preparePersistedUserTurnMessageForTranscriptWrite(
   const nextUserMessageRecord = nextUserMessage as unknown as Record<string, unknown>;
   const preserved = {
     ...nextUserMessageRecord,
-    ...(inboundDecorated && nextUserMessageRecord.inboundDecorated !== false
-      ? { inboundDecorated: true }
-      : {}),
-    ...(bareBody !== undefined && typeof nextUserMessageRecord.bareBody !== "string"
-      ? { bareBody }
-      : {}),
     ...(idempotencyKey ? { idempotencyKey } : {}),
   };
   return preserved as unknown as PersistedUserTurnMessage;
