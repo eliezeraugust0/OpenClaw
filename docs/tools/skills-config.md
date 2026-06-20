@@ -41,7 +41,7 @@ Most skills configuration lives under `skills` in
         env: { GEMINI_API_KEY: "GEMINI_KEY_HERE" },
       },
       peekaboo: { enabled: true },
-      sag: { enabled: false },
+      summarize: { enabled: false },
     },
   },
 }

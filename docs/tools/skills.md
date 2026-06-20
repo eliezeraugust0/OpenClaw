@@ -428,7 +428,7 @@ Toggle and configure bundled or managed skills under `skills.entries` in
         },
       },
       peekaboo: { enabled: true },
-      sag: { enabled: false },
+      summarize: { enabled: false },
     },
   },
 }
