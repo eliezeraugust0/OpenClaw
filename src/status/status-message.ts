@@ -1020,10 +1020,13 @@ export function buildStatusMessage(args: StatusArgs): string {
     typeof outputTokens === "number" ||
     typeof cacheRead === "number" ||
     typeof cacheWrite === "number";
+  // Use selected (override) model for cost so /status usage follows /model selection
+  const costProvider = entry?.providerOverride?.trim() || activeProvider;
+  const costModel = entry?.modelOverride?.trim() || activeModel;
   const costConfig = hasUsage
     ? resolveModelCostConfig({
-        provider: activeProvider,
-        model: activeModel,
+        provider: costProvider,
+        model: costModel,
         config: args.config,
         allowPluginNormalization: false,
       })
