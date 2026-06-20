@@ -50,6 +50,7 @@ const CROSS_OS_SIGNAL_EXIT_CODES = {
 };
 const CROSS_OS_ACTIVE_CHILD_TREE_KILLERS = new Set<(signal: NodeJS.Signals) => void>();
 let forwardedSignalExitCode: number | undefined;
+let forwardedSignalForceKill: (() => void) | undefined;
 let forwardedSignalForceKillTimer: NodeJS.Timeout | undefined;
 
 export const CROSS_OS_AGENT_TURN_TIMEOUT_SECONDS = parsePositiveIntegerEnv(
@@ -74,11 +75,17 @@ for (const signal of Object.keys(CROSS_OS_SIGNAL_EXIT_CODES) as NodeJS.Signals[]
     for (const killChildTree of activeKillers) {
       killChildTree(signal);
     }
-    forwardedSignalForceKillTimer ??= setTimeout(() => {
+    forwardedSignalForceKill ??= () => {
       for (const killChildTree of activeKillers) {
         killChildTree("SIGKILL");
       }
       process.exit(forwardedSignalExitCode);
+    };
+    forwardedSignalForceKillTimer ??= setTimeout(() => {
+      const forceKill = forwardedSignalForceKill;
+      forwardedSignalForceKill = undefined;
+      forwardedSignalForceKillTimer = undefined;
+      forceKill?.();
     }, CROSS_OS_PROCESS_TREE_KILL_AFTER_MS);
   });
 }
@@ -90,6 +97,12 @@ function exitForwardedSignalWhenChildTreesDone() {
   if (forwardedSignalForceKillTimer) {
     clearTimeout(forwardedSignalForceKillTimer);
     forwardedSignalForceKillTimer = undefined;
+  }
+  const forceKill = forwardedSignalForceKill;
+  forwardedSignalForceKill = undefined;
+  if (forceKill) {
+    forceKill();
+    return;
   }
   process.exit(forwardedSignalExitCode);
 }
