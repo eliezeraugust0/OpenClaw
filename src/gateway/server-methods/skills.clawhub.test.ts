@@ -368,6 +368,7 @@ describe("skills gateway handlers (clawhub)", () => {
 
     expect(updateSkillsFromClawHubMock).toHaveBeenCalledWith({
       workspaceDir: "/tmp/workspace",
+      agentId: "main",
       slug: "calendar",
       config: {},
     });

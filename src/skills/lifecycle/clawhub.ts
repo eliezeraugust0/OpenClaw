@@ -162,6 +162,46 @@ type ClawHubSkillRef = {
   ownerHandle?: string;
 };
 
+const LEGACY_BUNDLED_CLAWHUB_SKILL_SLUGS = new Set([
+  "1password",
+  "apple-notes",
+  "apple-reminders",
+  "bear-notes",
+  "blogwatcher",
+  "blucli",
+  "camsnap",
+  "coding-agent",
+  "eightctl",
+  "gemini",
+  "gh-issues",
+  "github",
+  "goplaces",
+  "himalaya",
+  "imsg",
+  "meme-maker",
+  "nano-pdf",
+  "node-inspect-debugger",
+  "notion",
+  "obsidian",
+  "openai-whisper",
+  "openai-whisper-api",
+  "openhue",
+  "oracle",
+  "ordercli",
+  "python-debugpy",
+  "sag",
+  "session-logs",
+  "sonoscli",
+  "spike",
+  "taskflow",
+  "taskflow-inbox-triage",
+  "things-mac",
+  "tmux",
+  "trello",
+  "video-frames",
+  "xurl",
+]);
+
 const CLAWHUB_OWNER_HANDLE_PATTERN = /^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$/;
 
 function normalizeClawHubOwnerHandle(raw: string): string {
@@ -195,11 +235,11 @@ function formatClawHubSkillRef(ref: ClawHubSkillRef): string {
   return ref.ownerHandle ? `@${ref.ownerHandle}/${ref.slug}` : ref.slug;
 }
 
-async function resolveRequestedUpdateSlug(params: {
+async function resolveRequestedUpdateRef(params: {
   workspaceDir: string;
   requestedSlug: string;
   lock: ClawHubSkillsLockfile;
-}): Promise<string> {
+}): Promise<ClawHubSkillRef> {
   const requested = params.requestedSlug.trim();
   const requestedRef = requested.startsWith("@")
     ? parseRequestedClawHubSkillRef(requested)
@@ -216,9 +256,15 @@ async function resolveRequestedUpdateSlug(params: {
         `Skill "${trackedSlug}" is tracked as ${trackedRef}, not @${requestedRef.ownerHandle}/${trackedSlug}.`,
       );
     }
-    return trackedSlug;
+    return {
+      slug: trackedSlug,
+      ...(requestedRef.ownerHandle ? { ownerHandle: requestedRef.ownerHandle } : {}),
+    };
   }
-  return validateRequestedSkillSlug(requestedRef.slug);
+  return {
+    slug: validateRequestedSkillSlug(requestedRef.slug),
+    ...(requestedRef.ownerHandle ? { ownerHandle: requestedRef.ownerHandle } : {}),
+  };
 }
 
 type ClawHubInstallParams = {
@@ -1415,12 +1461,30 @@ async function installTrackedSkillFromClawHub(
 async function resolveTrackedUpdateTarget(params: {
   workspaceDir: string;
   slug: string;
+  ownerHandle?: string;
   lock: ClawHubSkillsLockfile;
   baseUrl?: string;
+  allowInstallIfUntracked?: boolean;
 }): Promise<TrackedUpdateTarget> {
   const targetDir = resolveWorkspaceSkillInstallDir(params.workspaceDir, params.slug);
   const origin = (await readClawHubSkillOrigin(targetDir)) ?? null;
   if (!origin && !params.lock.skills[params.slug]) {
+    if (params.allowInstallIfUntracked) {
+      if (await pathExists(targetDir)) {
+        return {
+          ok: false,
+          slug: params.slug,
+          error: `Skill "${params.slug}" exists but is not tracked as a ClawHub install.`,
+        };
+      }
+      return {
+        ok: true,
+        slug: params.slug,
+        ...(params.ownerHandle ? { ownerHandle: params.ownerHandle } : {}),
+        baseUrl: params.baseUrl,
+        previousVersion: null,
+      };
+    }
     return {
       ok: false,
       slug: params.slug,
@@ -1428,7 +1492,7 @@ async function resolveTrackedUpdateTarget(params: {
     };
   }
   const lockEntry = params.lock.skills[params.slug];
-  const ownerHandle = origin?.ownerHandle ?? lockEntry?.ownerHandle;
+  const ownerHandle = params.ownerHandle ?? origin?.ownerHandle ?? lockEntry?.ownerHandle;
   return {
     ok: true,
     slug: params.slug,
@@ -1454,28 +1518,36 @@ export async function installSkillFromClawHub(params: {
 export async function updateSkillsFromClawHub(params: {
   workspaceDir: string;
   slug?: string;
+  agentId?: string;
   baseUrl?: string;
   forceInstall?: boolean;
   logger?: Logger;
   config?: OpenClawConfig;
 }): Promise<UpdateClawHubSkillResult[]> {
   const lock = await readClawHubSkillsLockfile(params.workspaceDir);
-  const slugs = params.slug
+  const targets: ClawHubSkillRef[] = params.slug
     ? [
-        await resolveRequestedUpdateSlug({
+        await resolveRequestedUpdateRef({
           workspaceDir: params.workspaceDir,
           requestedSlug: params.slug,
           lock,
         }),
       ]
-    : Object.keys(lock.skills).map((slug) => normalizeTrackedSkillSlug(slug));
+    : [...new Set(Object.keys(lock.skills).map((slug) => normalizeTrackedSkillSlug(slug)))].map(
+        (slug) => ({ slug }),
+      );
   const results: UpdateClawHubSkillResult[] = [];
-  for (const slug of slugs) {
+  for (const target of targets) {
     const tracked = await resolveTrackedUpdateTarget({
       workspaceDir: params.workspaceDir,
-      slug,
+      slug: target.slug,
+      ...(target.ownerHandle ? { ownerHandle: target.ownerHandle } : {}),
       lock,
       baseUrl: params.baseUrl,
+      allowInstallIfUntracked:
+        params.slug !== undefined &&
+        target.ownerHandle !== undefined &&
+        LEGACY_BUNDLED_CLAWHUB_SKILL_SLUGS.has(target.slug),
     });
     if (!tracked.ok) {
       results.push({
