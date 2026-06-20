@@ -16,6 +16,7 @@ import { normalizeChatType } from "../../channels/chat-type.js";
 import { resolveGroupSessionKey } from "../../config/sessions/group.js";
 import {
   hasTerminalMainSessionTranscriptNewerThanRegistry,
+  isRestartContinuationAllowed,
   resolveSessionLifecycleTimestamps,
 } from "../../config/sessions/lifecycle.js";
 import { canonicalizeMainSessionAlias } from "../../config/sessions/main-session.js";
@@ -480,12 +481,12 @@ export async function initSessionState(params: {
       mainKey,
       storePath,
     }));
-  const restartContinuationAllowed =
-    sessionCfg?.restartContinuation === true &&
-    entry?.abortedLastRun === true &&
-    canReuseExistingEntry &&
-    (entryFreshness?.fresh ?? false) &&
-    terminalMainTranscriptNewerThanRegistry;
+  const restartContinuationAllowed = isRestartContinuationAllowed({
+    restartContinuation: sessionCfg?.restartContinuation,
+    abortedLastRun: entry?.abortedLastRun,
+    reusableFresh: canReuseExistingEntry && (entryFreshness?.fresh ?? false),
+    terminalMainTranscriptNewerThanRegistry,
+  });
   const freshEntry =
     (isSystemEvent && canReuseExistingEntry) ||
     restartContinuationAllowed ||
