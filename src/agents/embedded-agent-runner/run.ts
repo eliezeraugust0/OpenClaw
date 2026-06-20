@@ -3930,6 +3930,7 @@ async function runEmbeddedAgentInternal(
               livenessState,
               agentHarnessResultClassification: attempt.agentHarnessResultClassification,
               ...(attempt.yieldDetected ? { yielded: true } : {}),
+              trajectoryTerminalError: attempt.trajectoryTerminalError,
               ...(emptyAssistantReplyIsSilent
                 ? { terminalReplyKind: "silent-empty" as const }
                 : {}),
