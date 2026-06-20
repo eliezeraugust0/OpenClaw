@@ -37,7 +37,7 @@ import {
   normalizeSecretsPlanOptions,
   resolveValidatedPlanTarget,
 } from "./plan.js";
-import { listKnownSecretEnvVarNames } from "./provider-env-vars.js";
+import { getProviderEnvVars, listKnownSecretEnvVarNames } from "./provider-env-vars.js";
 import { resolveSecretRefValue } from "./resolve.js";
 import { prepareSecretsRuntimeSnapshot } from "./runtime.js";
 import { assertExpectedResolvedSecretValue } from "./secret-value.js";
@@ -275,9 +275,34 @@ async function projectPlanState(params: {
     enabled: options.scrubLegacyAuthJson,
   });
 
+  const knownSecretEnvKeys = new Set(listKnownSecretEnvVarNames());
+  const scrubbedProviderEnvKeys = new Set<string>();
+  for (const { resolved, target } of targetMutations.resolvedTargets) {
+    const migratesProviderAuth =
+      resolved.entry.trackProviderShadowing === true || resolved.entry.authProfileType != null;
+    if (migratesProviderAuth) {
+      const providerId = (
+        resolved.providerId ??
+        target.providerId ??
+        target.authProfileProvider ??
+        ""
+      ).trim();
+      if (providerId) {
+        for (const envKey of getProviderEnvVars(normalizeProviderId(providerId))) {
+          scrubbedProviderEnvKeys.add(envKey);
+        }
+      }
+    }
+    const envRefId = target.ref.source === "env" ? target.ref.id.trim() : "";
+    if (envRefId && knownSecretEnvKeys.has(envRefId)) {
+      scrubbedProviderEnvKeys.add(envRefId);
+    }
+  }
+
   const envRawByPath = scrubEnvFiles({
     env: params.env,
     scrubbedValues: targetMutations.scrubbedValues,
+    scrubbedProviderEnvKeys,
     changedFiles,
     enabled: options.scrubEnv,
   });
@@ -672,11 +697,16 @@ function scrubLegacyAuthJsonStores(params: {
 function scrubEnvFiles(params: {
   env: NodeJS.ProcessEnv;
   scrubbedValues: Set<string>;
+  scrubbedProviderEnvKeys: Set<string>;
   changedFiles: Set<string>;
   enabled: boolean;
 }): Map<string, string> {
   const envRawByPath = new Map<string, string>();
-  if (!params.enabled || params.scrubbedValues.size === 0) {
+  if (
+    !params.enabled ||
+    params.scrubbedValues.size === 0 ||
+    params.scrubbedProviderEnvKeys.size === 0
+  ) {
     return envRawByPath;
   }
   const envPath = path.join(resolveConfigDir(params.env, os.homedir), ".env");
@@ -684,11 +714,7 @@ function scrubEnvFiles(params: {
     return envRawByPath;
   }
   const current = fs.readFileSync(envPath, "utf8");
-  const scrubbed = scrubEnvRaw(
-    current,
-    params.scrubbedValues,
-    new Set(listKnownSecretEnvVarNames()),
-  );
+  const scrubbed = scrubEnvRaw(current, params.scrubbedValues, params.scrubbedProviderEnvKeys);
   if (scrubbed.removed > 0 && scrubbed.nextRaw !== current) {
     envRawByPath.set(envPath, scrubbed.nextRaw);
     params.changedFiles.add(envPath);
