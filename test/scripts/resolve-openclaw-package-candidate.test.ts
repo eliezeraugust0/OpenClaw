@@ -278,9 +278,7 @@ describe("resolve-openclaw-package-candidate", () => {
     ).resolves.toBe(path.join(dir, "openclaw-current.tgz"));
     await expect(missing(path.join(dir, "openclaw-9999.1.1.tgz"))).resolves.toBe(true);
     await expect(readFile(path.join(dir, "openclaw-C:evil.tgz"), "utf8")).resolves.toBe("unsafe");
-    await expect(readFile(path.join(dir, "openclaw-current.tgz"), "utf8")).resolves.toBe(
-      "current",
-    );
+    await expect(readFile(path.join(dir, "openclaw-current.tgz"), "utf8")).resolves.toBe("current");
   });
 
   it("bounds captured command stderr tails on failures", async () => {
