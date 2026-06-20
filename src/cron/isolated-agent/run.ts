@@ -377,6 +377,16 @@ export async function resolveCronDeliveryContext(params: {
   cfg: OpenClawConfig;
   job: CronJob;
   agentId: string;
+  /**
+   * Detached task run id (see #92460). When provided, the resolver
+   * consults the task-route lease store so a cron whose originating
+   * session entry has been evicted (or whose shared main session
+   * bucket was retargeted by another conversation) can still recover
+   * the original outbound origin captured at job start. Optional —
+   * missing runId leaves the resolver to use the standard session-key
+   * lookup chain.
+   */
+  runId?: string;
 }) {
   const deliveryPlan = resolveCronDeliveryPlan(params.job);
   if (deliveryPlan.mode === "webhook") {
@@ -413,7 +423,7 @@ export async function resolveCronDeliveryContext(params: {
       sourceDelivery: resolveCronSourceDeliveryPlan({ deliveryPlan, resolvedDelivery }),
     };
   }
-  const { resolveDeliveryTarget } = await loadCronDeliveryRuntime();
+  const { resolveDeliveryTarget, updateResolvedTaskRouteLease } = await loadCronDeliveryRuntime();
   const resolvedDelivery = await resolveDeliveryTarget(params.cfg, params.agentId, {
     channel: deliveryPlan.channel ?? "last",
     to: deliveryPlan.to,
@@ -426,7 +436,25 @@ export async function resolveCronDeliveryContext(params: {
     // path, and the delivery preview all honor it uniformly (the dispatch gate refuses the send and
     // never enqueues, so a restart has nothing to replay; the agent turn still runs before that).
     sessionKey: resolveCronDeliverySessionKey(params.job),
+    // #92460: when the cron run has an attached task-route lease, the
+    // resolver consults it as a fallback for the outbound origin (see
+    // delivery-target.ts). Missing runId → resolver falls back to the
+    // standard session-key lookup chain.
+    runId: params.runId,
   });
+  // #92460 P1 #2: once the resolver has produced a concrete (channel, to,
+  // accountId, threadId), update the task-route lease with that resolved
+  // target so the completion-time resolver can recover the same target even
+  // when higher-precedence session sources have been evicted or retargeted
+  // (the lease was originally captured from `job.delivery`, which may have
+  // only `channel` and no `to` in the reported case). Idempotent and best-
+  // effort: never throws, no-op on a missing or terminal lease.
+  if (resolvedDelivery.ok && params.runId) {
+    updateResolvedTaskRouteLease({
+      runId: params.runId,
+      resolved: resolvedDelivery,
+    });
+  }
   return {
     deliveryPlan,
     deliveryRequested: deliveryPlan.requested,
@@ -480,6 +508,12 @@ type RunCronAgentTurnParams = {
   sessionKey: string;
   agentId?: string;
   lane?: string;
+  /**
+   * Detached task run id for the current cron run (see #92460). When
+   * provided, the delivery-target resolver consults the task-route
+   * lease store as a fallback for the outbound origin.
+   */
+  runId?: string;
 };
 
 function resolveCronAgentTurnMessage(input: RunCronAgentTurnParams): string {
@@ -805,6 +839,7 @@ async function prepareCronRunContext(params: {
       cfg: cfgWithAgentDefaults,
       job: input.job,
       agentId,
+      runId: input.runId,
     });
 
   const { formattedTime, timeLine } = resolveCronStyleNow(input.cfg, now);
@@ -1368,6 +1403,14 @@ export async function runCronIsolatedAgentTurn(params: {
   sessionKey: string;
   agentId?: string;
   lane?: string;
+  /**
+   * Detached task run id for the current cron run (see #92460). When
+   * provided, the delivery-target resolver consults the task-route
+   * lease store as a fallback for the outbound origin. Best-effort:
+   * missing runId leaves the resolver to use the standard session-key
+   * lookup chain.
+   */
+  runId?: string;
 }): Promise<RunCronAgentTurnResult> {
   const admittedLifecycleGeneration = getAgentEventLifecycleGeneration();
   const abortSignal = params.abortSignal ?? params.signal;
