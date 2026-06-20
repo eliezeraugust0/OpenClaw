@@ -16,6 +16,8 @@ export type BlockReplyPipeline = {
   stop: () => void;
   hasBuffered: () => boolean;
   didStream: () => boolean;
+  didObserveBlockReply: () => boolean;
+  didStreamSubstantiveReply: () => boolean;
   isAborted: () => boolean;
   hasSentPayload: (payload: ReplyPayload) => boolean;
   hasSentExactPayload?: (payload: ReplyPayload) => boolean;
@@ -74,6 +76,7 @@ export function createBlockReplyContentKey(payload: ReplyPayload): string {
   });
 }
 
+
 const withTimeout = async <T>(
   promise: Promise<T>,
   timeoutMs: number,
@@ -119,6 +122,8 @@ export function createBlockReplyPipeline(params: {
   let sendChain: Promise<void> = Promise.resolve();
   let aborted = false;
   let didStream = false;
+  let didObserveBlockReply = false;
+  let didStreamSubstantiveReply = false;
   let didLogTimeout = false;
 
   const hasSeenOrQueuedPayloadKey = (payloadKey: string) =>
@@ -172,6 +177,7 @@ export function createBlockReplyPipeline(params: {
         }
         sentKeys.add(payloadKey);
         const isStatusNotice = isReplyPayloadStatusNotice(payload);
+        didObserveBlockReply = true;
         if (!isStatusNotice) {
           sentContentKeys.add(contentKey);
         }
@@ -184,6 +190,7 @@ export function createBlockReplyPipeline(params: {
         }
         if (!isStatusNotice) {
           didStream = true;
+          didStreamSubstantiveReply = true;
         }
       })
       .catch((err: unknown) => {
@@ -315,6 +322,8 @@ export function createBlockReplyPipeline(params: {
     stop,
     hasBuffered: () => coalescer?.hasBuffered() || bufferedPayloads.length > 0,
     didStream: () => didStream,
+    didObserveBlockReply: () => didObserveBlockReply,
+    didStreamSubstantiveReply: () => didStreamSubstantiveReply,
     isAborted: () => aborted,
     hasSentExactPayload: (payload) => sentContentKeys.has(createBlockReplyContentKey(payload)),
     hasSentPayload: (payload) => {
