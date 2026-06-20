@@ -285,12 +285,13 @@ export function parseFeishuMessageEvent(
   const rawContent = parseMessageContent(event.message.content, event.message.message_type);
   const mentionedBot = checkBotMentioned(event, botOpenId);
   const hasAnyMention = (event.message.mentions?.length ?? 0) > 0;
-  // Strip the bot's own mention so slash commands like @Bot /help retain
-  // the leading /. This applies in both p2p *and* group contexts — the
-  // mentionedBot flag already captures whether the bot was addressed, so
-  // keeping the mention tag in content only breaks command detection (#35994).
-  // Non-bot mentions (e.g. mention-forward targets) are still normalized to <at> tags.
-  const content = normalizeMentions(rawContent, event.message.mentions, botOpenId);
+  // Preserve all mentions as <at> tags, including the bot's own mention.
+  // In multi-bot group chats each bot must see its own mention so the model
+  // knows it was addressed and does not return NO_REPLY (#72504).
+  // Command detection is unaffected: for groups normalizeFeishuCommandProbeBody
+  // strips all <at> tags, and for p2p hasInlineCommandTokens matches inline /cmd
+  // patterns regardless of leading <at> tags.
+  const content = normalizeMentions(rawContent, event.message.mentions);
   const senderOpenId = event.sender.sender_id.open_id?.trim();
   const senderUserId = event.sender.sender_id.user_id?.trim();
   const senderFallbackId = senderOpenId || senderUserId || "";
