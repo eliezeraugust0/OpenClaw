@@ -3,7 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { extractSections } from "../../auto-reply/reply/post-compaction-context.js";
 import { openRootFile } from "../../infra/boundary-file-read.js";
-import { formatErrorMessage } from "../../infra/errors.js";
+import {
+  collectErrorGraphCandidates,
+  formatErrorMessage,
+  readErrorName,
+} from "../../infra/errors.js";
 import { isAbortError } from "../../infra/unhandled-rejections.js";
 import { createSubsystemLogger } from "../../logging/subsystem.js";
 import {
@@ -34,7 +38,12 @@ import { isTimeoutError } from "../failover-error.js";
 import { stripRuntimeContextCustomMessages } from "../internal-runtime-context.js";
 import type { AgentMessage } from "../runtime/index.js";
 import { repairToolUseResultPairing } from "../session-transcript-repair.js";
-import type { ExtensionAPI, ExtensionContext, FileOperations } from "../sessions/index.js";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  FileOperations,
+  ResolvedRequestAuth,
+} from "../sessions/index.js";
 import { extractToolCallsFromAssistant, extractToolResultId } from "../tool-call-id.js";
 import {
   composeSplitTurnInstructions,
@@ -234,6 +243,7 @@ async function summarizeViaLLM(params: {
   customInstructions?: string;
   summarizationInstructions?: Parameters<typeof summarizeInStages>[0]["summarizationInstructions"];
   previousSummary?: string;
+  shouldFallbackOnError?: (error: unknown) => boolean;
 }): Promise<string> {
   const messages = prependPreviousSummaryForRedistill({
     messages: params.messages,
@@ -251,6 +261,7 @@ async function summarizeViaLLM(params: {
     customInstructions: params.customInstructions,
     summarizationInstructions: params.summarizationInstructions,
     previousSummary: undefined,
+    shouldFallbackOnError: params.shouldFallbackOnError,
   });
 }
 
@@ -292,17 +303,6 @@ type ModelRegistryWithRequestAuthLookup = {
   ) => Promise<ResolvedRequestAuth>;
 };
 
-type ResolvedRequestAuth =
-  | {
-      ok: true;
-      apiKey?: string;
-      headers?: Record<string, string>;
-    }
-  | {
-      ok: false;
-      error: string;
-    };
-
 /**
  * Resolve model credentials. Returns auth details on success or a cancel reason on failure.
  * Extracted to keep the main handler readable when model/auth is conditional.
@@ -311,7 +311,8 @@ async function resolveModelAuth(
   ctx: ExtensionContext,
   model: NonNullable<ExtensionContext["model"]>,
 ): Promise<
-  { ok: true; apiKey?: string; headers?: Record<string, string> } | { ok: false; reason: string }
+  | { ok: true; apiKey?: string; headers?: Record<string, string>; authMode?: "aws-sdk" }
+  | { ok: false; reason: string }
 > {
   let requestAuth: ResolvedRequestAuth;
   try {
@@ -339,7 +340,7 @@ async function resolveModelAuth(
       reason: `Compaction safeguard could not resolve request credentials for ${model.provider}/${model.id}: ${requestAuth.error}`,
     };
   }
-  if (!requestAuth.apiKey && !requestAuth.headers) {
+  if (!requestAuth.apiKey && !requestAuth.headers && requestAuth.authMode !== "aws-sdk") {
     log.warn(
       "Compaction safeguard: no request credentials available; cancelling compaction to preserve history.",
     );
@@ -348,7 +349,52 @@ async function resolveModelAuth(
       reason: `Compaction safeguard could not resolve request credentials for ${model.provider}/${model.id}.`,
     };
   }
-  return { ok: true, apiKey: requestAuth.apiKey, headers: requestAuth.headers };
+  return {
+    ok: true,
+    apiKey: requestAuth.apiKey,
+    headers: requestAuth.headers,
+    authMode: requestAuth.authMode,
+  };
+}
+
+const AWS_SDK_CREDENTIAL_FAILURE_PATTERNS = [
+  /\bCredentialsProviderError\b/i,
+  /\bCould not load credentials\b/i,
+  /\bNo credentials\b/i,
+  /\bcredential chain\b/i,
+  /\bAWS_PROFILE\b/i,
+] as const;
+
+function resolveNestedAwsCredentialErrorCandidates(current: Record<string, unknown>): unknown[] {
+  const nested = [current.cause, current.error, current.reason].filter(
+    (candidate) => candidate !== undefined,
+  );
+  if (Array.isArray(current.errors)) {
+    nested.push(...current.errors);
+  }
+  return nested;
+}
+
+function hasAwsSdkCredentialProviderShape(candidate: unknown): boolean {
+  if (!candidate || typeof candidate !== "object") {
+    return false;
+  }
+  if (/^CredentialsProviderError$/i.test(readErrorName(candidate))) {
+    return true;
+  }
+  return (candidate as { tryNextLink?: unknown }).tryNextLink === false;
+}
+
+function isAwsSdkCredentialFailure(error: unknown): boolean {
+  if (
+    collectErrorGraphCandidates(error, resolveNestedAwsCredentialErrorCandidates).some(
+      hasAwsSdkCredentialProviderShape,
+    )
+  ) {
+    return true;
+  }
+  const message = formatErrorMessage(error);
+  return AWS_SDK_CREDENTIAL_FAILURE_PATTERNS.some((pattern) => pattern.test(message));
 }
 
 function buildCompactionSummaryHeaders(params: {
@@ -1052,6 +1098,10 @@ export default function compactionSafeguardExtension(api: ExtensionAPI): void {
     }
     const apiKey = authResult.apiKey ?? "";
     const authHeaders = authResult.headers;
+    const shouldFallbackOnError =
+      authResult.authMode === "aws-sdk"
+        ? (error: unknown) => !isAwsSdkCredentialFailure(error)
+        : undefined;
 
     try {
       const modelContextWindow = resolveContextWindowTokens(model);
@@ -1125,8 +1175,12 @@ export default function compactionSafeguardExtension(api: ExtensionAPI): void {
                   customInstructions: structuredInstructions,
                   summarizationInstructions,
                   previousSummary: preparation.previousSummary,
+                  shouldFallbackOnError,
                 });
               } catch (droppedError) {
+                if (shouldFallbackOnError?.(droppedError) === false) {
+                  throw droppedError;
+                }
                 log.warn(
                   `Compaction safeguard: failed to summarize dropped messages, continuing without: ${formatErrorMessage(
                     droppedError,
@@ -1201,6 +1255,7 @@ export default function compactionSafeguardExtension(api: ExtensionAPI): void {
                   customInstructions: currentInstructions,
                   summarizationInstructions,
                   previousSummary: effectivePreviousSummary,
+                  shouldFallbackOnError,
                 })
               : buildStructuredFallbackSummary(effectivePreviousSummary, summarizationInstructions);
 
@@ -1221,6 +1276,7 @@ export default function compactionSafeguardExtension(api: ExtensionAPI): void {
               ),
               summarizationInstructions,
               previousSummary: undefined,
+              shouldFallbackOnError,
             });
             splitTurnSectionLocal = `**Turn Context (split turn):**\n\n${prefixSummary}`;
             summaryWithoutPreservedTurns = historySummary.trim()
