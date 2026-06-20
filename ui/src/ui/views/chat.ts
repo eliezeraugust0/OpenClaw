@@ -33,13 +33,13 @@ import { CHAT_HISTORY_RENDER_LIMIT } from "../chat/history-limits.ts";
 import type { ChatInputHistoryKeyInput, ChatInputHistoryKeyResult } from "../chat/input-history.ts";
 import { PinnedMessages } from "../chat/pinned-messages.ts";
 import { getPinnedMessageSummary } from "../chat/pinned-summary.ts";
-import type { RealtimeTalkConversationEntry } from "../chat/realtime-talk-conversation.ts";
 import {
   REALTIME_TALK_FALLBACK_PROVIDERS,
   listSelectableRealtimeTalkProviders,
   resolveControlUiRealtimeTalkProviderTransports,
   type RealtimeTalkCatalogProvider,
 } from "../chat/realtime-talk-catalog.ts";
+import type { RealtimeTalkConversationEntry } from "../chat/realtime-talk-conversation.ts";
 import type { RealtimeTalkStatus } from "../chat/realtime-talk.ts";
 import { renderChatRunControls } from "../chat/run-controls.ts";
 import type { ChatRunUiStatus } from "../chat/run-lifecycle.ts";
@@ -567,6 +567,11 @@ type CachedChatItems = {
 type ComposerDraftMirror = {
   hostDraft: string;
   value: string;
+  inputVersion: number;
+  pendingClearedSubmittedDraft: {
+    text: string;
+    inputVersion: number;
+  } | null;
 };
 
 const chatItemsBySession = new Map<string, CachedChatItems>();
@@ -583,23 +588,84 @@ function getComposerDraftMirror(props: ChatProps): ComposerDraftMirror {
     () => ({
       hostDraft: props.draft,
       value: props.draft,
+      inputVersion: 0,
+      pendingClearedSubmittedDraft: null,
     }),
   );
   if (mirror.hostDraft !== props.draft) {
     mirror.hostDraft = props.draft;
     mirror.value = props.draft;
+    mirror.pendingClearedSubmittedDraft = null;
   }
   return mirror;
 }
 
 function commitComposerDraft(props: ChatProps, value: string): void {
   const mirror = getComposerDraftMirror(props);
+  mirror.pendingClearedSubmittedDraft = null;
   mirror.value = value;
   if (mirror.hostDraft === value) {
     return;
   }
   mirror.hostDraft = value;
   props.onDraftChange(value);
+}
+
+function shouldIgnoreClearedSubmittedDraftReplay(
+  props: ChatProps,
+  value: string,
+  mirror: ComposerDraftMirror,
+): boolean {
+  const pending = mirror.pendingClearedSubmittedDraft;
+  return (
+    pending !== null &&
+    props.getDraft?.() === "" &&
+    mirror.hostDraft === "" &&
+    pending.text === value &&
+    pending.inputVersion === mirror.inputVersion
+  );
+}
+
+// A stale composer replay re-delivers the just-submitted text through a native
+// `input`/`InputEvent` after send already cleared the host draft (observed on
+// Windows Chrome/Edge). Deliberate same-text re-entry instead arrives as an
+// explicit paste/drop insertion — fresh typing advances `inputVersion`, so it is
+// never confused with a replay. Only those user-initiated insertions are exempt
+// from stale-replay suppression; every other input (including native
+// `InputEvent` replays with `insertText`/`insertReplacementText`/empty
+// `inputType`) stays eligible so the submitted text cannot reappear.
+const DELIBERATE_COMPOSER_REENTRY_INPUT_TYPES = new Set([
+  "insertFromPaste",
+  "insertFromPasteAsQuotation",
+  "insertFromDrop",
+  "insertFromYank",
+]);
+
+function isDeliberateComposerReentry(e: Event): boolean {
+  return (
+    typeof InputEvent !== "undefined" &&
+    e instanceof InputEvent &&
+    typeof e.inputType === "string" &&
+    DELIBERATE_COMPOSER_REENTRY_INPUT_TYPES.has(e.inputType)
+  );
+}
+
+function commitComposerTextareaDraft(
+  props: ChatProps,
+  value: string,
+  target?: HTMLTextAreaElement | null,
+): void {
+  const mirror = getComposerDraftMirror(props);
+  if (shouldIgnoreClearedSubmittedDraftReplay(props, value, mirror)) {
+    mirror.pendingClearedSubmittedDraft = null;
+    mirror.value = "";
+    if (target && target.value !== "") {
+      target.value = "";
+      adjustTextareaHeight(target);
+    }
+    return;
+  }
+  commitComposerDraft(props, value);
 }
 
 function sameChatItemsInput(previous: BuildChatItemsProps, next: BuildChatItemsProps): boolean {
@@ -2258,13 +2324,23 @@ export function renderChat(props: ChatProps) {
     </div>
   `;
 
-  const syncComposerDraftAfterSend = (target: HTMLTextAreaElement | null) => {
+  const syncComposerDraftAfterSend = (
+    target: HTMLTextAreaElement | null,
+    submittedDraft: string,
+  ) => {
     const hostDraft = props.getDraft?.();
     if (typeof hostDraft !== "string") {
       return;
     }
     // Sends can clear the host draft synchronously before Lit rerenders; keep
     // the local mirror aligned so the submitted text does not stay editable.
+    draftMirror.pendingClearedSubmittedDraft =
+      hostDraft === "" && submittedDraft.length > 0
+        ? {
+            text: submittedDraft,
+            inputVersion: draftMirror.inputVersion,
+          }
+        : null;
     draftMirror.hostDraft = hostDraft;
     draftMirror.value = hostDraft;
     if (target && target.value !== hostDraft) {
@@ -2350,7 +2426,7 @@ export function renderChat(props: ChatProps) {
 
     if ((e.key === "ArrowUp" || e.key === "ArrowDown") && props.onHistoryKeydown) {
       const target = e.target as HTMLTextAreaElement;
-      commitComposerDraft(props, target.value);
+      commitComposerTextareaDraft(props, target.value, target);
       const result = props.onHistoryKeydown({
         key: e.key,
         selectionStart: target.selectionStart,
@@ -2393,9 +2469,10 @@ export function renderChat(props: ChatProps) {
       e.preventDefault();
       if (canCompose) {
         const target = e.target as HTMLTextAreaElement;
-        commitComposerDraft(props, target.value);
+        const submittedDraft = target.value;
+        commitComposerTextareaDraft(props, submittedDraft, target);
         props.onSend();
-        syncComposerDraftAfterSend(target);
+        syncComposerDraftAfterSend(target, submittedDraft);
       }
     }
   };
@@ -2405,6 +2482,9 @@ export function renderChat(props: ChatProps) {
     options: { forceCommit?: boolean } = {},
   ) => {
     adjustTextareaHeight(target);
+    if (draftMirror.value !== target.value) {
+      draftMirror.inputVersion += 1;
+    }
     draftMirror.value = target.value;
     const hostDraftNeeded = isBusy || showAbortableUi || props.queue.length > 0;
     if (
@@ -2417,9 +2497,26 @@ export function renderChat(props: ChatProps) {
     }
     updateSlashMenu(target.value, requestUpdate, props, {}, () => target.value);
   };
-  const handleInput = (e: InputEvent) => {
+  const handleInput = (e: Event) => {
     const target = e.target as HTMLTextAreaElement;
-    if (vs.composerComposing || e.isComposing) {
+    const isCompositionInput =
+      vs.composerComposing ||
+      (typeof InputEvent !== "undefined" && e instanceof InputEvent && e.isComposing);
+    if (
+      !isCompositionInput &&
+      !isDeliberateComposerReentry(e) &&
+      shouldIgnoreClearedSubmittedDraftReplay(props, target.value, draftMirror)
+    ) {
+      draftMirror.pendingClearedSubmittedDraft = null;
+      draftMirror.value = "";
+      if (target.value !== "") {
+        target.value = "";
+      }
+      adjustTextareaHeight(target);
+      updateSlashMenu("", requestUpdate);
+      return;
+    }
+    if (e instanceof InputEvent && (vs.composerComposing || e.isComposing)) {
       // Skip adjustTextareaHeight during IME composition — each pinyin
       // keystroke fires `input` and the height read/write forces a
       // synchronous reflow that blocks the composition thread.
@@ -2435,12 +2532,13 @@ export function renderChat(props: ChatProps) {
   };
   const handleBlur = (e: FocusEvent) => {
     const target = e.target as HTMLTextAreaElement;
-    commitComposerDraft(props, target.value);
+    commitComposerTextareaDraft(props, target.value, target);
   };
   const handleSend = () => {
-    commitComposerDraft(props, draftMirror.value);
+    const submittedDraft = draftMirror.value;
+    commitComposerTextareaDraft(props, submittedDraft, composerTextarea);
     props.onSend();
-    syncComposerDraftAfterSend(composerTextarea);
+    syncComposerDraftAfterSend(composerTextarea, submittedDraft);
   };
   const slashMenuVisible = isSlashMenuVisible();
   const activeSlashMenuOptionId = getActiveSlashMenuOptionId();
