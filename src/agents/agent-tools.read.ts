@@ -25,6 +25,8 @@ import { sniffMimeFromBase64 } from "../media/sniff-mime-from-base64.js";
 import {
   REQUIRED_PARAM_GROUPS,
   assertRequiredParams,
+  correctHallucinatedExtensionsFromKeys,
+  correctHallucinatedFileExtension,
   getToolParamsRecord,
   stripMalformedXmlArgValueSuffix,
   stripMalformedXmlArgValueSuffixFromKeys,
@@ -651,9 +653,24 @@ export function wrapToolMemoryFlushAppendOnlyWrite(
     description: `${tool.description} During memory flush, this tool may only append to ${options.relativePath}.`,
     execute: async (toolCallId, args, signal, onUpdate) => {
       const record = getToolParamsRecord(args);
-      const normalizedRecord = record
-        ? stripMalformedXmlArgValueSuffixFromKeys(record, ["path"])
-        : undefined;
+      const afterXml = record ? stripMalformedXmlArgValueSuffixFromKeys(record, ["path"]) : record;
+      // For memory-flush writes (mutation path), reject hallucinated extensions
+      // so the model can retry with the correct extension, rather than silently
+      // correcting and potentially mutating a different file.
+      if (afterXml) {
+        const pathValue = afterXml.path;
+        if (typeof pathValue === "string") {
+          const corrected = correctHallucinatedFileExtension(pathValue);
+          if (corrected !== pathValue) {
+            throw new Error(
+              `path contains a hallucinated file extension` +
+                ` ("${pathValue.slice(pathValue.lastIndexOf("."))}").` +
+                ` Supply the correct file extension before retrying.`,
+            );
+          }
+        }
+      }
+      const normalizedRecord = afterXml;
       assertRequiredParams(normalizedRecord, REQUIRED_PARAM_GROUPS.write, tool.name);
       const filePath =
         typeof normalizedRecord?.path === "string" && normalizedRecord.path.trim()
@@ -770,6 +787,8 @@ export function wrapToolWorkspaceRootGuardWithOptions(
         if (typeof rawFilePath !== "string" || !rawFilePath.trim()) {
           continue;
         }
+        // Only strip XML suffix artifacts here; hallucinated extension correction
+        // (or rejection for mutation paths) is handled by the inner tool wrappers.
         const filePath = stripMalformedXmlArgValueSuffix(rawFilePath);
         if (!filePath.trim()) {
           throw malformedXmlArgValuePathError(key);
@@ -885,8 +904,11 @@ export function createOpenClawReadTool(
     ...base,
     execute: async (toolCallId, params, signal) => {
       const record = getToolParamsRecord(params);
-      const normalizedRecord = record
+      const afterXml = record
         ? stripMalformedXmlArgValueSuffixFromKeys(record, ["path"])
+        : undefined;
+      const normalizedRecord = afterXml
+        ? correctHallucinatedExtensionsFromKeys(afterXml, ["path"])
         : undefined;
       assertRequiredParams(normalizedRecord, REQUIRED_PARAM_GROUPS.read, base.name);
       const result = await executeReadWithAdaptivePaging({
