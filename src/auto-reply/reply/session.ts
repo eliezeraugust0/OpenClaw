@@ -442,12 +442,15 @@ export async function initSessionState(params: {
       ? ({ fresh: true } satisfies SessionFreshness)
       : evaluateSessionFreshness({
           updatedAt: entry.updatedAt,
+          sessionClosedAt: entry.sessionClosedAt,
           sessionStartedAt: lifecycleTimestamps.sessionStartedAt,
           lastInteractionAt: lifecycleTimestamps.lastInteractionAt,
           now,
           policy: resetPolicy,
         })
     : undefined;
+  const entryForcesRollover =
+    typeof entry?.sessionClosedAt === "number" && Number.isFinite(entry.sessionClosedAt);
   const softResetAllowed =
     softReset.matched &&
     resetAuthorized &&
@@ -475,7 +478,8 @@ export async function initSessionState(params: {
     }));
   const freshEntry =
     (isSystemEvent && canReuseExistingEntry) ||
-    (((entryFreshness?.fresh ?? false) || (softResetAllowed && canReuseExistingEntry)) &&
+    (!entryForcesRollover &&
+      ((entryFreshness?.fresh ?? false) || (softResetAllowed && canReuseExistingEntry)) &&
       !terminalMainTranscriptNewerThanRegistry);
   // Capture the current session entry before any reset so its transcript can be
   // archived afterward.  We need to do this for both explicit resets (/new, /reset)
@@ -654,6 +658,7 @@ export async function initSessionState(params: {
       ? now
       : (baseEntry?.sessionStartedAt ?? lifecycleTimestamps.sessionStartedAt),
     lastInteractionAt: isSystemEvent ? baseEntry?.lastInteractionAt : now,
+    sessionClosedAt: isSystemEvent ? baseEntry?.sessionClosedAt : undefined,
     systemSent,
     abortedLastRun,
     // Persist previously stored thinking/verbose levels when present.
