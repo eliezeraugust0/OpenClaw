@@ -1,8 +1,8 @@
 // Tests reply utility helpers for response normalization and send decisions.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { parseAudioTag } from "../../media/audio-tags.js";
 import { getReplyPayloadMetadata, setReplyPayloadMetadata } from "../reply-payload.js";
 import { SILENT_REPLY_TOKEN } from "../tokens.js";
-import { parseAudioTag } from "../../media/audio-tags.js";
 import { createBlockReplyCoalescer } from "./block-reply-coalescer.js";
 import { matchesMentionWithExplicit } from "./mentions.js";
 import { normalizeReplyPayload } from "./normalize-reply.js";
@@ -147,6 +147,49 @@ describe("normalizeReplyPayload", () => {
     const reply = expectNormalizedReply(normalized);
     expect(reply.text).toBeUndefined();
     expect(reply.channelData).toEqual(payload.channelData);
+  });
+
+  it("records empty-tool-output for bare no-output placeholders", () => {
+    const reasons: string[] = [];
+    const normalized = normalizeReplyPayload(
+      { text: "  (no output)\n" },
+      { onSkip: (reason) => reasons.push(reason) },
+    );
+
+    expect(normalized).toBeNull();
+    expect(reasons).toEqual(["empty-tool-output"]);
+  });
+
+  it("preserves non-text payloads when clearing bare no-output text", () => {
+    const reasons: string[] = [];
+    const mediaPayload = {
+      text: "  (no output)\n",
+      mediaUrl: "https://example.com/photo.jpg",
+    };
+
+    const normalizedMedia = normalizeReplyPayload(mediaPayload, {
+      onSkip: (reason) => reasons.push(reason),
+    });
+
+    const mediaReply = expectNormalizedReply(normalizedMedia);
+    expect(mediaReply.mediaUrl).toBe("https://example.com/photo.jpg");
+    expect(mediaReply.text ?? "").toBe("");
+    expect(reasons).toEqual([]);
+
+    const channelDataPayload = {
+      text: "(no output)",
+      channelData: {
+        line: {
+          flexMessage: { type: "bubble" },
+        },
+      },
+    };
+
+    const normalizedChannelData = normalizeReplyPayload(channelDataPayload);
+
+    const channelDataReply = expectNormalizedReply(normalizedChannelData);
+    expect(channelDataReply.channelData).toEqual(channelDataPayload.channelData);
+    expect(channelDataReply.text ?? "").toBe("");
   });
 
   it("records skip reasons for silent, empty, and internal artifact payloads", () => {
