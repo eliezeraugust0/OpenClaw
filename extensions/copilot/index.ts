@@ -29,10 +29,11 @@ export default definePluginEntry({
   name: "GitHub Copilot agent runtime",
   description: "Registers the GitHub Copilot agent runtime.",
   register(api) {
-    // Guard: runtime.state is unavailable during cli-metadata registration
-    // (buildPluginApi passes {} as PluginRuntime for non-setup-runtime modes).
-    // Silently return — the plugin will be fully registered later via setup-runtime.
-    if (!api.runtime.state) {
+    // Copilot is a full-runtime plugin (registers an agent harness).
+    // Metadata-only registration paths (discovery, cli-metadata, setup-only)
+    // cannot supply a durable session store — skip registration here and let
+    // the full gateway activation path pick it up later.
+    if (api.registrationMode !== "full") {
       return;
     }
     const poolOptions = readPoolOptions(api.pluginConfig);
