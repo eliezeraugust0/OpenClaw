@@ -309,7 +309,7 @@ describe("correctHallucinatedFileExtension", () => {
     expect(correctHallucinatedFileExtension("report.docodex")).toBe("report.docx");
   });
 
-  it("corrects hallucinated extension through wrapToolParamValidation (write tool)", async () => {
+  it("rejects hallucinated extension in wrapToolParamValidation (write tool)", async () => {
     const execute = vi.fn(async (_id, args) => args);
     const tool = wrapToolParamValidation(
       {
@@ -322,23 +322,17 @@ describe("correctHallucinatedFileExtension", () => {
       REQUIRED_PARAM_GROUPS.write,
     );
 
-    await tool.execute("id", {
-      path: "report.docodex",
-      content: "test content",
-    });
-
-    expect(execute).toHaveBeenCalledWith(
-      "id",
-      {
-        path: "report.docx",
+    await expect(
+      tool.execute("id", {
+        path: "report.docodex",
         content: "test content",
-      },
-      undefined,
-      undefined,
-    );
+      }),
+    ).rejects.toThrow(/hallucinated file extension/);
+
+    expect(execute).not.toHaveBeenCalled();
   });
 
-  it("corrects hallucinated extension through wrapToolParamValidation (edit tool)", async () => {
+  it("rejects hallucinated extension in wrapToolParamValidation (edit tool)", async () => {
     const execute = vi.fn(async (_id, args) => args);
     const tool = wrapToolParamValidation(
       {
@@ -351,20 +345,14 @@ describe("correctHallucinatedFileExtension", () => {
       REQUIRED_PARAM_GROUPS.edit,
     );
 
-    await tool.execute("id", {
-      path: "slides.pptcodex",
-      edits: [{ oldText: "old", newText: "new" }],
-    });
-
-    expect(execute).toHaveBeenCalledWith(
-      "id",
-      {
-        path: "slides.pptx",
+    await expect(
+      tool.execute("id", {
+        path: "slides.pptcodex",
         edits: [{ oldText: "old", newText: "new" }],
-      },
-      undefined,
-      undefined,
-    );
+      }),
+    ).rejects.toThrow(/hallucinated file extension/);
+
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("passes through normal path unchanged via wrapToolParamValidation", async () => {

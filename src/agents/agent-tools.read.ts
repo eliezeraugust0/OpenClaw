@@ -654,9 +654,23 @@ export function wrapToolMemoryFlushAppendOnlyWrite(
     execute: async (toolCallId, args, signal, onUpdate) => {
       const record = getToolParamsRecord(args);
       const afterXml = record ? stripMalformedXmlArgValueSuffixFromKeys(record, ["path"]) : record;
-      const normalizedRecord = afterXml
-        ? correctHallucinatedExtensionsFromKeys(afterXml, ["path"])
-        : undefined;
+      // For memory-flush writes (mutation path), reject hallucinated extensions
+      // so the model can retry with the correct extension, rather than silently
+      // correcting and potentially mutating a different file.
+      if (afterXml) {
+        const pathValue = afterXml.path;
+        if (typeof pathValue === "string") {
+          const corrected = correctHallucinatedFileExtension(pathValue);
+          if (corrected !== pathValue) {
+            throw new Error(
+              `path contains a hallucinated file extension` +
+                ` ("${pathValue.slice(pathValue.lastIndexOf("."))}").` +
+                ` Supply the correct file extension before retrying.`,
+            );
+          }
+        }
+      }
+      const normalizedRecord = afterXml;
       assertRequiredParams(normalizedRecord, REQUIRED_PARAM_GROUPS.write, tool.name);
       const filePath =
         typeof normalizedRecord?.path === "string" && normalizedRecord.path.trim()

@@ -237,10 +237,23 @@ export function wrapToolParamValidation(
       const pathKeys = resolveMalformedXmlArgValuePathKeys(requiredParamGroups);
       let normalizedParams: typeof params = params;
       if (record && pathKeys.length > 0) {
-        // Chained normalization: strip XML suffix corruption first, then correct
-        // hallucinated document extensions (e.g. .docodex → .docx).
+        // Strip XML suffix corruption first.
         const afterXml = stripMalformedXmlArgValueSuffixFromKeys(record, pathKeys);
-        normalizedParams = correctHallucinatedExtensionsFromKeys(afterXml, pathKeys);
+        // For write/edit tools (mutation paths), reject hallucinated extensions
+        // so the model can retry with the correct extension.
+        for (const key of pathKeys) {
+          const value = afterXml[key];
+          if (typeof value !== "string") continue;
+          const corrected = correctHallucinatedFileExtension(value);
+          if (corrected !== value) {
+            throw parameterValidationError(
+              `Path parameter "${key}" contains a hallucinated file extension ` +
+                `("${value.slice(value.lastIndexOf("."))}"). ` +
+                `Supply the correct file extension before retrying.`,
+            );
+          }
+        }
+        normalizedParams = afterXml;
       }
       if (requiredParamGroups?.length) {
         assertRequiredParams(getToolParamsRecord(normalizedParams), requiredParamGroups, tool.name);
