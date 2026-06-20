@@ -19,9 +19,7 @@ import {
   type ExecTarget,
 } from "../infra/exec-approvals.js";
 import { requestHeartbeat } from "../infra/heartbeat-wake.js";
-import {
-  sanitizeHostInheritedEnvEntry,
-} from "../infra/host-env-security.js";
+import { sanitizeHostInheritedEnvEntry } from "../infra/host-env-security.js";
 import { findPathKey, mergePathPrepend, removePathPrepend } from "../infra/path-prepend.js";
 import { enqueueSystemEvent } from "../infra/system-events.js";
 import { isSubagentSessionKey } from "../sessions/session-key-utils.js";
@@ -520,11 +518,11 @@ const PRIVATE_HOST_PATTERNS = [
   /\bfe80:/i,
 ];
 
-function commandTargetsPrivateNetwork(command: string | undefined): boolean {
-  if (!command?.trim()) {
+function textTargetsPrivateNetwork(text: string | undefined): boolean {
+  if (!text?.trim()) {
     return false;
   }
-  return PRIVATE_HOST_PATTERNS.some((pattern) => pattern.test(command));
+  return PRIVATE_HOST_PATTERNS.some((pattern) => pattern.test(text));
 }
 
 function outputLooksLikeNetworkFailure(output: string): boolean {
@@ -536,7 +534,7 @@ function appendPrivateNetworkExecDiagnostic(params: {
   output: string;
   exitCode: number | null;
 }): string {
-  if (!commandTargetsPrivateNetwork(params.command)) {
+  if (!textTargetsPrivateNetwork(params.command) && !textTargetsPrivateNetwork(params.output)) {
     return params.output;
   }
   if (!outputLooksLikeNetworkFailure(params.output)) {
