@@ -52,6 +52,7 @@ function createState(request: RequestFn, overrides: Partial<SessionsState> = {})
     sessionsIncludeGlobal: true,
     sessionsIncludeUnknown: true,
     sessionsShowArchived: false,
+    sessionsAllAgents: false,
     sessionsExpandedCheckpointKey: null,
     sessionsCheckpointItemsByKey: {},
     sessionsCheckpointLoadingKey: null,
@@ -621,6 +622,62 @@ describe("loadSessions", () => {
       "agent:main:subagent:archived",
     ]);
     expect(state.sessionsResult?.count).toBe(2);
+  });
+
+  it("always respects an explicit agentId override even when sessionsAllAgents state is true (#95295)", async () => {
+    // Issue #95295 P1 finding: explicit scoped refreshes must not be silently
+    // widened by the cross-agent toggle. When the caller passes an `agentId`
+    // override, the request must scope to that agent regardless of the sidebar
+    // toggle state.
+    const request = vi.fn(async (method: string) => {
+      if (method !== "sessions.list") {
+        throw new Error(`unexpected method: ${method}`);
+      }
+      return {
+        ts: 1,
+        path: "(multiple)",
+        count: 0,
+        defaults: { modelProvider: null, model: null, contextTokens: null },
+        sessions: [],
+      };
+    });
+    const state = createState(request, { sessionsAllAgents: true });
+
+    await loadSessions(state, { agentId: "main" });
+
+    expect(request).toHaveBeenCalledWith("sessions.list", {
+      includeGlobal: true,
+      includeUnknown: true,
+      configuredAgentsOnly: true,
+      agentId: "main",
+    });
+  });
+
+  it("queries every configured agent when no agentId override is supplied (#95295)", async () => {
+    // Cross-agent visibility path: omitting agentId while keeping
+    // configuredAgentsOnly: true lets the combined loader pull every configured
+    // agent's store and filterSessionEntries skips its strict per-agent match.
+    const request = vi.fn(async (method: string) => {
+      if (method !== "sessions.list") {
+        throw new Error(`unexpected method: ${method}`);
+      }
+      return {
+        ts: 1,
+        path: "(multiple)",
+        count: 0,
+        defaults: { modelProvider: null, model: null, contextTokens: null },
+        sessions: [],
+      };
+    });
+    const state = createState(request);
+
+    await loadSessions(state);
+
+    expect(request).toHaveBeenCalledWith("sessions.list", {
+      includeGlobal: true,
+      includeUnknown: true,
+      configuredAgentsOnly: true,
+    });
   });
 
   it("keeps terminal non-archived sessions visible by default", async () => {
