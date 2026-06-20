@@ -465,6 +465,7 @@ export async function maybeRepairGatewayDaemon(params: {
       {
         message: "Restart gateway service now?",
         initialValue: false,
+        requiresInteractiveConfirmation: true,
       },
       serviceRepairPolicy,
     );
