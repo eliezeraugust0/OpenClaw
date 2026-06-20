@@ -819,6 +819,7 @@ function applyConfiguredProviderOverrides(params: {
     attachModelProviderRequestTransport(
       {
         ...discoveredModel,
+        provider: params.provider,
         api: requestConfig.api ?? "openai-responses",
         baseUrl: requestConfig.baseUrl ?? discoveredModel.baseUrl,
         reasoning: resolvedReasoning,
@@ -1492,6 +1493,7 @@ function normalizeProviderModelRef(params: {
 }): { provider: string; model: string } {
   const provider = canonicalizeManifestModelCatalogProviderAlias({
     provider: params.provider,
+    modelId: params.modelId,
     cfg: params.cfg,
     workspaceDir: params.workspaceDir,
   });
