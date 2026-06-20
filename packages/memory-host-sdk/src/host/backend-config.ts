@@ -29,6 +29,25 @@ function escapeQmdExactFilePattern(fileName: string): string {
   return fileName.replace(/[\\*?[\]{}()!+@]/g, "\\$&");
 }
 
+// Drive-letter ("C:\\...") and UNC ("\\\\server\\...") absolute paths use
+// backslashes as separators, not POSIX shell escapes; splitShellArgs would
+// strip them and produce an unspawnable command. Detect these forms so the
+// configured binary path stays intact at spawn time.
+function isWindowsAbsoluteCommandPath(raw: string): boolean {
+  return /^[A-Za-z]:[/\\]/.test(raw) || raw.startsWith("\\\\");
+}
+
+function extractQmdCommandToken(rawCommand: string): string {
+  // A bare windows absolute path is returned whole because it may contain
+  // spaces (e.g. "C:\\Program Files\\..."); callers needing trailing flags use
+  // the quoted form, which still flows through splitShellArgs below.
+  if (isWindowsAbsoluteCommandPath(rawCommand)) {
+    return rawCommand;
+  }
+  const parsedCommand = splitShellArgs(rawCommand);
+  return parsedCommand?.[0] || rawCommand.split(/\s+/)[0] || "qmd";
+}
+
 export type ResolvedMemoryBackendConfig = {
   backend: MemoryBackend;
   citations: MemoryCitationsMode;
@@ -439,8 +458,7 @@ export function resolveMemoryBackendConfig(params: {
   ];
 
   const rawCommand = qmdCfg?.command?.trim() || "qmd";
-  const parsedCommand = splitShellArgs(rawCommand);
-  const command = parsedCommand?.[0] || rawCommand.split(/\s+/)[0] || "qmd";
+  const command = extractQmdCommandToken(rawCommand);
   const resolved: ResolvedQmdConfig = {
     command,
     mcporter: resolveMcporterConfig(qmdCfg?.mcporter),

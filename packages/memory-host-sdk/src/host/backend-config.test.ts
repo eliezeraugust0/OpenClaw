@@ -166,6 +166,69 @@ describe("resolveMemoryBackendConfig", () => {
     expect(requireQmdConfig(resolved).command).toBe("/Applications/QMD Tools/qmd");
   });
 
+  it("preserves windows absolute qmd command paths without mangling backslashes", () => {
+    const cfg = {
+      agents: { defaults: { workspace: "C:\\workspace\\root" } },
+      memory: {
+        backend: "qmd",
+        qmd: {
+          command:
+            "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@tobilu\\qmd\\dist\\cli\\qmd.js",
+        },
+      },
+    } as OpenClawConfig;
+    const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" });
+    expect(requireQmdConfig(resolved).command).toBe(
+      "C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@tobilu\\qmd\\dist\\cli\\qmd.js",
+    );
+  });
+
+  it("preserves unc windows qmd command paths", () => {
+    const cfg = {
+      agents: { defaults: { workspace: "C:\\workspace\\root" } },
+      memory: {
+        backend: "qmd",
+        qmd: {
+          command: "\\\\server\\share\\qmd\\qmd.js",
+        },
+      },
+    } as OpenClawConfig;
+    const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" });
+    expect(requireQmdConfig(resolved).command).toBe("\\\\server\\share\\qmd\\qmd.js");
+  });
+
+  it("preserves windows absolute qmd command paths with spaces", () => {
+    const cfg = {
+      agents: { defaults: { workspace: "C:\\workspace\\root" } },
+      memory: {
+        backend: "qmd",
+        qmd: {
+          command: "C:\\Program Files\\qmd\\bin\\qmd.js",
+        },
+      },
+    } as OpenClawConfig;
+    const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" });
+    expect(requireQmdConfig(resolved).command).toBe("C:\\Program Files\\qmd\\bin\\qmd.js");
+  });
+
+  it("keeps args support for windows command paths via the quoted form", () => {
+    // A bare windows absolute path is preserved whole (it may contain spaces),
+    // so flags must be passed using the quoted form. Quoted paths still flow
+    // through splitShellArgs, which keeps backslashes inside double quotes and
+    // splits trailing args off — confirming windows users do not lose flags.
+    const cfg = {
+      agents: { defaults: { workspace: "C:\\workspace\\root" } },
+      memory: {
+        backend: "qmd",
+        qmd: {
+          command: '"C:\\Program Files\\qmd\\bin\\qmd.js" --flag',
+        },
+      },
+    } as OpenClawConfig;
+    const resolved = resolveMemoryBackendConfig({ cfg, agentId: "main" });
+    expect(requireQmdConfig(resolved).command).toBe("C:\\Program Files\\qmd\\bin\\qmd.js");
+  });
+
   it("resolves custom paths relative to workspace", () => {
     const cfg = {
       agents: {
