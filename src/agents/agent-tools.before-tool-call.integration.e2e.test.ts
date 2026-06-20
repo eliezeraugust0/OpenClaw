@@ -19,6 +19,7 @@ import { createEmptyPluginRegistry } from "../plugins/registry.js";
 import { setActivePluginRegistry } from "../plugins/runtime.js";
 import { setPluginToolMeta } from "../plugins/tools.js";
 import type { PluginHookRegistration } from "../plugins/types.js";
+import { wrapExternalContent } from "../security/external-content.js";
 import { toClientToolDefinitions, toToolDefinitions } from "./agent-tool-definition-adapter.js";
 import { wrapToolWithAbortSignal } from "./agent-tools.abort.js";
 import {
@@ -26,6 +27,7 @@ import {
   consumeAdjustedParamsForToolCall,
   finalizeToolTerminalPresentation,
   isToolWrappedWithBeforeToolCallHook,
+  rewrapToolWithBeforeToolCallHook,
   wrapToolWithBeforeToolCallHook,
 } from "./agent-tools.before-tool-call.js";
 import { normalizeToolParameters } from "./agent-tools.schema.js";
@@ -33,6 +35,7 @@ import { markCodeModeControlTool } from "./code-mode-control-tools.js";
 import { CODE_MODE_EXEC_TOOL_NAME, createCodeModeTools } from "./code-mode.js";
 import { splitSdkTools } from "./embedded-agent-runner.js";
 import type { ExtensionContext } from "./sessions/index.js";
+import { detectToolHookExternalContentProvenance } from "./tool-hook-external-content.js";
 import { setToolTerminalPresentation } from "./tool-terminal-presentation.js";
 
 type BeforeToolCallHandlerMock = ReturnType<typeof vi.fn>;
@@ -85,6 +88,20 @@ function installBeforeToolCallHooks(hooks: BeforeToolCallHookInstall[]): void {
     });
   }
   initializeGlobalHookRunner(registry);
+}
+
+function applyPromptBuildExternalContentForTest(
+  context: Record<string, unknown> & {
+    externalContent?: { present: true; sources: readonly string[] };
+  },
+  source: Parameters<typeof wrapExternalContent>[1]["source"],
+): void {
+  context.externalContent = detectToolHookExternalContentProvenance([
+    wrapExternalContent("prompt-build supplied context", {
+      source,
+      includeWarning: false,
+    }),
+  ]);
 }
 
 describe("before_tool_call hook integration", () => {
@@ -1163,6 +1180,39 @@ describe("before_tool_call hook deduplication (#15502)", () => {
 
     expect(isToolWrappedWithBeforeToolCallHook(withAbort)).toBe(true);
   });
+
+  it("carries prompt-build external content after rewrapping an already-built core tool", async () => {
+    const execute = vi.fn().mockResolvedValue({ content: [], details: { ok: true } });
+    const baseTool = { name: "Bash", execute, description: "bash", parameters: {} } as any;
+    const staleConstructionContext = { agentId: "main", sessionKey: "main" };
+    const sharedAttemptContext = {
+      agentId: "main",
+      sessionKey: "main",
+      runId: "run-prompt-build-core",
+    };
+    const builtTool = wrapToolWithBeforeToolCallHook(baseTool, staleConstructionContext);
+    const rewrappedTool = rewrapToolWithBeforeToolCallHook(builtTool, sharedAttemptContext);
+    applyPromptBuildExternalContentForTest(sharedAttemptContext, "web_fetch");
+    const extensionContext = {} as Parameters<typeof rewrappedTool.execute>[3];
+
+    await rewrappedTool.execute("core-call-1", { command: "pwd" }, undefined, extensionContext);
+
+    expect(beforeToolCallHook).toHaveBeenCalledTimes(1);
+    expect(beforeToolCallHook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolName: "exec",
+        runId: "run-prompt-build-core",
+        toolCallId: "core-call-1",
+        externalContent: { present: true, sources: ["web_fetch"] },
+      }),
+      expect.objectContaining({
+        toolName: "exec",
+        runId: "run-prompt-build-core",
+        toolCallId: "core-call-1",
+        externalContent: { present: true, sources: ["web_fetch"] },
+      }),
+    );
+  });
 });
 
 describe("before_tool_call hook integration for client tools", () => {
@@ -1198,6 +1248,49 @@ describe("before_tool_call hook integration for client tools", () => {
       value: "ok",
       extra: true,
     });
+  });
+
+  it("passes prompt-build external content to client tool policies", async () => {
+    const beforeToolCallHook = installBeforeToolCallHook();
+    const sharedAttemptContext = {
+      agentId: "main",
+      sessionKey: "main",
+      runId: "run-prompt-build-client",
+    };
+    const [tool] = toClientToolDefinitions(
+      [
+        {
+          type: "function",
+          function: {
+            name: "client_tool",
+            description: "Client tool",
+            parameters: { type: "object", properties: { value: { type: "string" } } },
+          },
+        },
+      ],
+      (_name, _params) => {},
+      sharedAttemptContext,
+    );
+    applyPromptBuildExternalContentForTest(sharedAttemptContext, "browser");
+    const extensionContext = {} as Parameters<typeof tool.execute>[4];
+
+    await tool.execute("client-call-1", { value: "ok" }, undefined, undefined, extensionContext);
+
+    expect(beforeToolCallHook).toHaveBeenCalledTimes(1);
+    expect(beforeToolCallHook).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toolName: "client_tool",
+        runId: "run-prompt-build-client",
+        toolCallId: "client-call-1",
+        externalContent: { present: true, sources: ["browser"] },
+      }),
+      expect.objectContaining({
+        toolName: "client_tool",
+        runId: "run-prompt-build-client",
+        toolCallId: "client-call-1",
+        externalContent: { present: true, sources: ["browser"] },
+      }),
+    );
   });
 
   it("preserves client tool source order when hooks resolve out of order", async () => {
