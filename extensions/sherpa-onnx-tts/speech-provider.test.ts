@@ -4,8 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { OpenClawConfig } from "openclaw/plugin-sdk/config-contracts";
+import { withTempDir } from "openclaw/plugin-sdk/test-env";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTempDirTracker } from "../../test/helpers/temp-dir.js";
 
 const spawnMock = vi.hoisted(() => vi.fn());
 const runFfmpegMock = vi.hoisted(() => vi.fn<(args: string[]) => Promise<string | void>>());
@@ -22,7 +22,6 @@ vi.mock("openclaw/plugin-sdk/media-runtime", () => ({
 import { buildSherpaOnnxSpeechProvider, resolveSherpaOnnxWrapperPath } from "./speech-provider.js";
 
 const TEST_CFG = {} as OpenClawConfig;
-const tempDirs = createTempDirTracker();
 
 function withEnv<T>(env: Record<string, string | undefined>, run: () => T): T {
   const previous = new Map<string, string | undefined>();
@@ -48,8 +47,7 @@ function withEnv<T>(env: Record<string, string | undefined>, run: () => T): T {
   }
 }
 
-function createConfiguredStateFixture(): string {
-  const root = tempDirs.make("openclaw-sherpa-provider-");
+function createConfiguredStateFixture(root: string): string {
   const runtimeBin = path.join(root, "tools", "sherpa-onnx-tts", "runtime", "bin");
   const modelDir = path.join(
     root,
@@ -134,7 +132,6 @@ describe("buildSherpaOnnxSpeechProvider", () => {
 
   afterEach(() => {
     vi.clearAllMocks();
-    tempDirs.cleanup();
   });
 
   it("registers as the Sherpa ONNX provider with the short alias", () => {
@@ -158,74 +155,86 @@ describe("buildSherpaOnnxSpeechProvider", () => {
     ).toEqual({ modelDir: "canonical-model" });
   });
 
-  it("reports configured when the default downloaded runtime and model are present", () => {
-    const stateDir = createConfiguredStateFixture();
-    withEnv(
-      {
-        OPENCLAW_STATE_DIR: stateDir,
-        OPENCLAW_CONFIG_PATH: "",
-        OPENCLAW_HOME: "",
-        SHERPA_ONNX_RUNTIME_DIR: "",
-        SHERPA_ONNX_MODEL_DIR: "",
-      },
-      () => {
-        expect(provider.isConfigured?.({ providerConfig: {}, timeoutMs: 1000 })).toBe(true);
-      },
-    );
+  it("reports configured when the default downloaded runtime and model are present", async () => {
+    await withTempDir("openclaw-sherpa-provider-", async (root) => {
+      const stateDir = createConfiguredStateFixture(root);
+      withEnv(
+        {
+          OPENCLAW_STATE_DIR: stateDir,
+          OPENCLAW_CONFIG_PATH: "",
+          OPENCLAW_HOME: "",
+          SHERPA_ONNX_RUNTIME_DIR: "",
+          SHERPA_ONNX_MODEL_DIR: "",
+        },
+        () => {
+          expect(provider.isConfigured?.({ providerConfig: {}, timeoutMs: 1000 })).toBe(true);
+        },
+      );
+    });
   });
 
-  it("reports configured from provider env runtime and model overrides", () => {
-    const stateDir = createConfiguredStateFixture();
-    withEnv(
-      {
-        OPENCLAW_STATE_DIR: "",
-        OPENCLAW_CONFIG_PATH: "",
-        OPENCLAW_HOME: "",
-        SHERPA_ONNX_RUNTIME_DIR: "",
-        SHERPA_ONNX_MODEL_DIR: "",
-      },
-      () => {
-        expect(
-          provider.isConfigured?.({
-            providerConfig: {
-              env: {
-                SHERPA_ONNX_RUNTIME_DIR: path.join(stateDir, "tools", "sherpa-onnx-tts", "runtime"),
-                SHERPA_ONNX_MODEL_DIR: defaultModelDir(stateDir),
+  it("reports configured from provider env runtime and model overrides", async () => {
+    await withTempDir("openclaw-sherpa-provider-", async (root) => {
+      const stateDir = createConfiguredStateFixture(root);
+      withEnv(
+        {
+          OPENCLAW_STATE_DIR: "",
+          OPENCLAW_CONFIG_PATH: "",
+          OPENCLAW_HOME: "",
+          SHERPA_ONNX_RUNTIME_DIR: "",
+          SHERPA_ONNX_MODEL_DIR: "",
+        },
+        () => {
+          expect(
+            provider.isConfigured?.({
+              providerConfig: {
+                env: {
+                  SHERPA_ONNX_RUNTIME_DIR: path.join(
+                    stateDir,
+                    "tools",
+                    "sherpa-onnx-tts",
+                    "runtime",
+                  ),
+                  SHERPA_ONNX_MODEL_DIR: defaultModelDir(stateDir),
+                },
               },
-            },
-            timeoutMs: 1000,
-          }),
-        ).toBe(true);
-      },
-    );
+              timeoutMs: 1000,
+            }),
+          ).toBe(true);
+        },
+      );
+    });
   });
 
-  it("does not report configured for implicit multi-model directories", () => {
-    const stateDir = createConfiguredStateFixture();
-    writeFileSync(path.join(defaultModelDir(stateDir), "alternate.onnx"), "");
-    withEnv(
-      {
-        OPENCLAW_STATE_DIR: stateDir,
-        OPENCLAW_CONFIG_PATH: "",
-        OPENCLAW_HOME: "",
-        SHERPA_ONNX_RUNTIME_DIR: "",
-        SHERPA_ONNX_MODEL_DIR: "",
-        SHERPA_ONNX_MODEL_FILE: "",
-      },
-      () => {
-        expect(provider.isConfigured?.({ providerConfig: {}, timeoutMs: 1000 })).toBe(false);
-      },
-    );
+  it("does not report configured for implicit multi-model directories", async () => {
+    await withTempDir("openclaw-sherpa-provider-", async (root) => {
+      const stateDir = createConfiguredStateFixture(root);
+      writeFileSync(path.join(defaultModelDir(stateDir), "alternate.onnx"), "");
+      withEnv(
+        {
+          OPENCLAW_STATE_DIR: stateDir,
+          OPENCLAW_CONFIG_PATH: "",
+          OPENCLAW_HOME: "",
+          SHERPA_ONNX_RUNTIME_DIR: "",
+          SHERPA_ONNX_MODEL_DIR: "",
+          SHERPA_ONNX_MODEL_FILE: "",
+        },
+        () => {
+          expect(provider.isConfigured?.({ providerConfig: {}, timeoutMs: 1000 })).toBe(false);
+        },
+      );
+    });
   });
 
-  it("resolves the wrapper from the package root when the provider runs from dist", () => {
-    const root = tempDirs.make("openclaw-sherpa-package-");
-    const wrapperPath = path.join(root, "skills", "sherpa-onnx-tts", "bin", "sherpa-onnx-tts");
-    mkdirSync(path.dirname(wrapperPath), { recursive: true });
-    writeFileSync(wrapperPath, "");
-    const compiledProviderUrl = pathToFileURL(path.join(root, "dist", "speech-provider.js")).href;
+  it("resolves the wrapper from the package root when the provider runs from dist", async () => {
+    await withTempDir("openclaw-sherpa-package-", async (root) => {
+      const wrapperPath = path.join(root, "skills", "sherpa-onnx-tts", "bin", "sherpa-onnx-tts");
+      mkdirSync(path.dirname(wrapperPath), { recursive: true });
+      writeFileSync(wrapperPath, "");
+      const compiledProviderUrl = pathToFileURL(path.join(root, "dist", "speech-provider.js")).href;
 
-    expect(resolveSherpaOnnxWrapperPath(compiledProviderUrl)).toBe(wrapperPath);
+      expect(resolveSherpaOnnxWrapperPath(compiledProviderUrl)).toBe(wrapperPath);
+    });
   });
 
   it("synthesizes WAV output through the plugin wrapper", async () => {

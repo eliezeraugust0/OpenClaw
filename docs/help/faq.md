@@ -380,9 +380,9 @@ lives on the [First-run FAQ](/help/faq-first-run).
   <Accordion title="Can I run Apple macOS-only skills from Linux?">
     Not directly. Apple-specific skills are not part of the bundled starter
     set, so install them from ClawHub first. If your config still names a
-    removed bundled skill such as `apple-notes`, `apple-reminders`, or
-    `things-mac`, `openclaw skills update --all` resolves that configured skill
-    from ClawHub; `openclaw skills update apple-notes` works for one skill.
+    removed bundled skill such as `apple-reminders` or `things-mac`,
+    `openclaw skills update --all` resolves that configured skill from ClawHub;
+    `openclaw skills update apple-reminders` works for one skill.
     macOS skills are gated by `metadata.openclaw.os` plus required binaries,
     and skills only appear in the system prompt when they are eligible on the
     **Gateway host**. On Linux, installed `darwin`-only skills will not load
