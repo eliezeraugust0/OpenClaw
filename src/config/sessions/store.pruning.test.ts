@@ -346,6 +346,7 @@ describe("applyFileBackedSessionStoreMaintenance", () => {
       maintenanceConfig: {
         mode: "enforce",
         pruneAfterMs: 7 * DAY_MS,
+        modelRunPruneAfterMs: null,
         maxEntries: 500,
         resetArchiveRetentionMs: null,
         maxDiskBytes: null,
