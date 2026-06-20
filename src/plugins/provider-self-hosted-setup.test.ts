@@ -3,8 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   configureOpenAICompatibleSelfHostedProviderNonInteractive,
   discoverOpenAICompatibleLocalModels,
+  discoverOpenAICompatibleSelfHostedProvider,
 } from "./provider-self-hosted-setup.js";
 import type { ProviderAuthMethodNonInteractiveContext } from "./types.js";
+import type { ProviderCatalogContext } from "./types.js";
 
 const { fetchWithSsrFGuardMock, upsertAuthProfileWithLock } = vi.hoisted(() => ({
   fetchWithSsrFGuardMock: vi.fn(),
@@ -530,5 +532,89 @@ describe("configureOpenAICompatibleSelfHostedProviderNonInteractive", () => {
     expect(ctx.runtime.exit).toHaveBeenCalledWith(1);
     expect(ctx.resolveApiKey).not.toHaveBeenCalled();
     expect(upsertAuthProfileWithLock).not.toHaveBeenCalled();
+  });
+});
+
+describe("discoverOpenAICompatibleSelfHostedProvider", () => {
+  function createDiscoveryCtx(overrides: {
+    apiKey: string;
+    discoveryApiKey?: string;
+  }): ProviderCatalogContext {
+    return {
+      config: {},
+      env: {},
+      resolveProviderApiKey: vi.fn(() => ({
+        apiKey: overrides.apiKey,
+        discoveryApiKey: overrides.discoveryApiKey,
+      })),
+      resolveProviderAuth: vi.fn(() => ({
+        apiKey: overrides.apiKey,
+        discoveryApiKey: overrides.discoveryApiKey,
+        mode: "api_key" as const,
+        source: "profile" as const,
+      })),
+    };
+  }
+
+  it("uses discoveryApiKey for buildProvider when both apiKey and discoveryApiKey are present", async () => {
+    const ctx = createDiscoveryCtx({
+      apiKey: "OPENAI_API_KEY",
+      discoveryApiKey: "sk-real-key-123",
+    });
+    const buildProvider = vi.fn(async () => ({ baseUrl: "http://127.0.0.1:8000/v1" }));
+
+    const result = await discoverOpenAICompatibleSelfHostedProvider({
+      ctx,
+      providerId: "litellm",
+      buildProvider,
+    });
+
+    expect(result).not.toBeNull();
+    expect(buildProvider).toHaveBeenCalledWith({
+      apiKey: "sk-real-key-123",
+    });
+    expect(result!.provider).toEqual({
+      baseUrl: "http://127.0.0.1:8000/v1",
+      apiKey: "OPENAI_API_KEY",
+    });
+  });
+
+  it("falls back to apiKey for buildProvider when discoveryApiKey is undefined (non-secret marker)", async () => {
+    const ctx = createDiscoveryCtx({
+      apiKey: "custom-local",
+      discoveryApiKey: undefined,
+    });
+    const buildProvider = vi.fn(async () => ({ baseUrl: "http://127.0.0.1:4000/v1" }));
+
+    const result = await discoverOpenAICompatibleSelfHostedProvider({
+      ctx,
+      providerId: "litellm",
+      buildProvider,
+    });
+
+    expect(result).not.toBeNull();
+    expect(buildProvider).toHaveBeenCalledWith({
+      apiKey: "custom-local",
+    });
+    expect(result!.provider).toEqual({
+      baseUrl: "http://127.0.0.1:4000/v1",
+      apiKey: "custom-local",
+    });
+  });
+
+  it("returns null when apiKey is undefined", async () => {
+    const ctx = createDiscoveryCtx({
+      apiKey: undefined as unknown as string,
+    });
+    const buildProvider = vi.fn(async () => ({}));
+
+    const result = await discoverOpenAICompatibleSelfHostedProvider({
+      ctx,
+      providerId: "litellm",
+      buildProvider,
+    });
+
+    expect(result).toBeNull();
+    expect(buildProvider).not.toHaveBeenCalled();
   });
 });

@@ -429,10 +429,11 @@ export async function discoverOpenAICompatibleSelfHostedProvider<
   if (!apiKey) {
     return null;
   }
+  const discoveryKey = discoveryApiKey ?? apiKey;
   return {
     provider: {
       ...(await params.buildProvider({
-        apiKey: discoveryApiKey,
+        apiKey: discoveryKey,
         ...(configuredBaseUrl ? { baseUrl: configuredBaseUrl } : {}),
       })),
       apiKey,
